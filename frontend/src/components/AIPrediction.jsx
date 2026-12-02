@@ -1,4 +1,4 @@
-import { Bot, Sparkles, Clock, AlertCircle, Brain } from "lucide-react";
+import { Bot, Sparkles, Clock, AlertCircle, Brain, Info } from "lucide-react";
 
 function AIPrediction({ aiPrediction = {} }) {
     const health = aiPrediction.health !== undefined ? aiPrediction.health : 100;
@@ -7,6 +7,7 @@ function AIPrediction({ aiPrediction = {} }) {
     const recommendation = aiPrediction.recommendation || "Machine condition is currently stable. Operational parameters within normal tolerances.";
     const rulHours = aiPrediction.estimated_rul_hours || 1000;
     const anomalyScore = aiPrediction.anomaly_score !== undefined ? aiPrediction.anomaly_score : 0.02;
+    const modelStatus = aiPrediction.ai_model_status;
 
     const getRiskColor = (r) => {
         if (r === "High") return "#EF4444";
@@ -25,6 +26,25 @@ function AIPrediction({ aiPrediction = {} }) {
                     <p>Machine health degradation forecasting, Remaining Useful Life (RUL) estimation, and predictive risk scoring.</p>
                 </div>
             </div>
+
+            {/* AI MODEL STATUS BANNER (When ML weights file not mounted) */}
+            {modelStatus && (
+                <div style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    background: "rgba(139, 92, 246, 0.12)",
+                    border: "1px solid rgba(139, 92, 246, 0.3)",
+                    borderRadius: "8px",
+                    padding: "8px 14px",
+                    marginBottom: "14px",
+                    fontSize: "12px",
+                    color: "#C4B5FD"
+                }}>
+                    <Info size={15} color="#8B5CF6" />
+                    <span><strong>ML Engine Notice:</strong> {modelStatus}</span>
+                </div>
+            )}
 
             <div className="ai-prediction-card">
                 <div className="ai-prediction-left">

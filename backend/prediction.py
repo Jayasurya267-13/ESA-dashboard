@@ -5,36 +5,42 @@ proactive maintenance recommendations.
 Architecture designed to easily host ML/DL models (XGBoost, Random Forest, Autoencoder, LSTM).
 """
 
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from services.health_calculation import calculate_machine_health
-from config.thresholds import SENSOR_THRESHOLDS
+from config.thresholds import SENSOR_THRESHOLDS, HARDWARE_DEMO_THRESHOLDS
 
 
 def predict_machine_health(
     temperature: float,
     vibration: float,
-    current: float
+    current: float,
+    is_hardware: bool = False
 ) -> Dict[str, Any]:
     """
     Generate predictive health assessment and risk evaluation based on sensor telemetry.
 
     Args:
         temperature: Current temperature in °C
-        vibration: Current vibration velocity in mm/s
+        vibration: Current vibration velocity in mm/s or deviation in m/s²
         current: Current electrical load in A
+        is_hardware: True if running on ESP32 physical sensor data
 
     Returns:
         Structured prediction output containing health, risk, status, and recommendations.
     """
+    thresholds = HARDWARE_DEMO_THRESHOLDS if is_hardware else SENSOR_THRESHOLDS
+    t_warn = thresholds["temperature"]["warning"]
+    v_warn = thresholds["vibration"]["warning"]
+    c_warn = thresholds["current"]["warning"]
+
     # Base health from current telemetry conditions
-    health_eval = calculate_machine_health(temperature, vibration, current)
+    health_eval = calculate_machine_health(temperature, vibration, current, is_hardware=is_hardware)
     current_health = health_eval["health"]
 
     # Predictive degradation projection:
-    # If parameters are elevated, project forward deterioration
-    temp_excess = max(0.0, temperature - SENSOR_THRESHOLDS["temperature"]["warning"])
-    vib_excess = max(0.0, vibration - SENSOR_THRESHOLDS["vibration"]["warning"])
-    curr_excess = max(0.0, current - SENSOR_THRESHOLDS["current"]["warning"])
+    temp_excess = max(0.0, temperature - t_warn)
+    vib_excess = max(0.0, vibration - v_warn)
+    curr_excess = max(0.0, current - c_warn)
 
     projected_degradation = (temp_excess * 0.8) + (vib_excess * 2.2) + (curr_excess * 1.5)
     predicted_health = max(0.0, min(100.0, round(current_health - (projected_degradation * 0.5), 1)))
@@ -76,4 +82,6 @@ def predict_machine_health(
         "anomaly_score": anomaly_score,
         "estimated_rul_hours": rul_hours,
         "model_version": "ESA-EdgeAI-v1.2",
+        "ai_model_status": "AI Model Not Available – Using Sensor-Based Fault Detection",
+        "is_hardware_evaluated": is_hardware,
     }

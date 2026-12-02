@@ -13,8 +13,7 @@ import {
     Thermometer,
     Zap
 } from "lucide-react";
-
-const API_BASE_URL = "http://127.0.0.1:8000";
+import { API_BASE_URL } from "../config/api";
 
 const DEFAULT_MACHINES = [
     { id: "MTR-001", name: "Motor Pump 01" },
@@ -230,7 +229,7 @@ export default function SettingsPage() {
                     <div className="gateway-specs-box">
                         <div className="gateway-spec-item">
                             <span>Ingestion REST Endpoint:</span>
-                            <code>POST http://127.0.0.1:8000/api/telemetry</code>
+                            <code>POST {API_BASE_URL}/api/telemetry</code>
                         </div>
                         <div className="gateway-spec-item">
                             <span>MQTT Broker Gateway:</span>

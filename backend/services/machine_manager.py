@@ -2,6 +2,7 @@
 Machine State and Telemetry Manager for ESA Predictive Maintenance System.
 Supports Multi-Machine Fleet tracking: Motor Pumps & Industrial CNC Machinery.
 Features realistic time-series dynamics, CNC spindle/tool metrics, and alert logs.
+Seamlessly ingests physical ESP32 Edge IoT telemetry (DHT11, ADXL345, SW-420, ACS712, A3144 Hall Effect).
 """
 
 import time
@@ -10,7 +11,7 @@ import random
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timedelta
 
-from config.thresholds import SENSOR_THRESHOLDS
+from config.thresholds import SENSOR_THRESHOLDS, HARDWARE_DEMO_THRESHOLDS
 from services.health_calculation import calculate_machine_health
 from services.fault_detection import detect_fault
 from prediction import predict_machine_health
@@ -41,6 +42,9 @@ class Machine:
         base_coolant_temp: float = 22.0,
         base_coolant_level: float = 90.0,
         base_tool_wear: float = 15.0,
+        # Hardware IoT defaults
+        base_humidity: float = 55.0,
+        base_rpm: float = 1450.0,
     ):
         self.id = machine_id
         self.name = name
@@ -61,11 +65,26 @@ class Machine:
         self.base_temp = base_temp
         self.base_vib = base_vib
         self.base_curr = base_curr
+        self.base_humidity = base_humidity
+        self.base_rpm = base_rpm
 
         # Current Values
         self.current_temp = base_temp
         self.current_vib = base_vib
         self.current_curr = base_curr
+        self.current_humidity = base_humidity
+        self.current_rpm = base_rpm
+        self.current_accel_x = 0.02
+        self.current_accel_y = 0.05
+        self.current_accel_z = 9.81
+        self.current_accel_magnitude = 9.81
+        self.current_vibration_digital = 0
+
+        # Hardware Ingestion Metadata
+        self.last_hardware_telemetry_time: Optional[float] = None
+        self.hardware_timeout_seconds: float = 10.0
+        self.device_timestamp: Optional[int] = None
+        self.esp32_status: Optional[str] = "Normal"
 
         # CNC Specific Telemetry
         self.is_cnc = category == "CNC"
@@ -92,12 +111,12 @@ class Machine:
     def update_simulation(self) -> None:
         """
         Advance simulated telemetry smoothly using sinusoidal dynamics and noise.
+        If real hardware is active, skip simulation to preserve genuine telemetry.
+        If hardware disconnected, maintain last known readings as stale historical data.
         """
         if self.source == "hardware":
-            if time.time() - self.last_update < 15:
-                return
-            else:
-                self.source = "simulated (hardware timeout)"
+            # If in hardware mode, don't overwrite readings with simulated data!
+            return
 
         now = time.time()
         elapsed = now - self.start_time
@@ -173,19 +192,54 @@ class Machine:
     def set_hardware_telemetry(
         self,
         temperature: Optional[float] = None,
+        humidity: Optional[float] = None,
+        current: Optional[float] = None,
+        rpm: Optional[float] = None,
+        accel_x: Optional[float] = None,
+        accel_y: Optional[float] = None,
+        accel_z: Optional[float] = None,
+        accel_magnitude: Optional[float] = None,
         vibration: Optional[float] = None,
-        current: Optional[float] = None
+        vibration_digital: Optional[int] = None,
+        machine_status: Optional[str] = None,
+        device_timestamp: Optional[int] = None,
     ) -> None:
+        """
+        Store real hardware readings transmitted by the ESP32 edge node.
+        """
         if temperature is not None:
             self.current_temp = round(float(temperature), 2)
-        if vibration is not None:
-            self.current_vib = round(float(vibration), 2)
+        if humidity is not None:
+            self.current_humidity = round(float(humidity), 1)
         if current is not None:
             self.current_curr = round(float(current), 2)
+        if rpm is not None:
+            self.current_rpm = round(float(rpm), 0)
+        if accel_x is not None:
+            self.current_accel_x = round(float(accel_x), 3)
+        if accel_y is not None:
+            self.current_accel_y = round(float(accel_y), 3)
+        if accel_z is not None:
+            self.current_accel_z = round(float(accel_z), 3)
+        if accel_magnitude is not None:
+            self.current_accel_magnitude = round(float(accel_magnitude), 3)
+        if vibration is not None:
+            self.current_vib = round(float(vibration), 2)
+        elif accel_magnitude is not None:
+            # If vibration velocity is not given, derive deviation from 1g (9.81 m/s^2)
+            self.current_vib = round(abs(float(accel_magnitude) - 9.81), 2)
+        if vibration_digital is not None:
+            self.current_vibration_digital = int(vibration_digital)
+        if machine_status is not None:
+            self.esp32_status = str(machine_status)
+        if device_timestamp is not None:
+            self.device_timestamp = int(device_timestamp)
 
         self.source = "hardware"
         self.simulation_mode = "hardware_live"
-        self.last_update = time.time()
+        now = time.time()
+        self.last_hardware_telemetry_time = now
+        self.last_update = now
         self._record_history()
 
     def _record_history(self) -> None:
@@ -195,6 +249,13 @@ class Machine:
             "temperature": self.current_temp,
             "vibration": self.current_vib,
             "current": self.current_curr,
+            "humidity": self.current_humidity,
+            "rpm": self.current_rpm,
+            "accel_x": self.current_accel_x,
+            "accel_y": self.current_accel_y,
+            "accel_z": self.current_accel_z,
+            "accel_magnitude": self.current_accel_magnitude,
+            "vibration_digital": self.current_vibration_digital,
         }
         if self.is_cnc:
             snapshot["spindle_speed"] = self.current_spindle_speed
@@ -206,15 +267,74 @@ class Machine:
             self.history = self.history[-self.max_history:]
 
     def get_full_status(self) -> Dict[str, Any]:
+        """
+        Evaluate full machine state, connection health, diagnostics, and AI forecast.
+        """
+        now = time.time()
+        is_hardware = self.source == "hardware" or (self.last_hardware_telemetry_time is not None)
+
+        # Connection health evaluation
+        if self.last_hardware_telemetry_time is not None:
+            seconds_since = round(now - self.last_hardware_telemetry_time, 1)
+            if seconds_since <= self.hardware_timeout_seconds:
+                hardware_connection_status = "Connected"
+                is_stale = False
+                hardware_message = "Live ESP32 Telemetry Active"
+            else:
+                hardware_connection_status = "Disconnected"
+                is_stale = True
+                hardware_message = "Hardware Disconnected – Waiting for ESP32 Data"
+        else:
+            if self.source == "hardware":
+                hardware_connection_status = "Waiting for device"
+                is_stale = False
+                seconds_since = None
+                hardware_message = "Waiting for ESP32 Data"
+            else:
+                hardware_connection_status = "Simulated Mode"
+                is_stale = False
+                seconds_since = None
+                hardware_message = "Fleet Simulation Active"
+
+        # Health, Faults, and AI predictions
         health_eval = calculate_machine_health(
-            self.current_temp, self.current_vib, self.current_curr
+            self.current_temp,
+            self.current_vib,
+            self.current_curr,
+            is_hardware=is_hardware
         )
         fault_eval = detect_fault(
-            self.current_temp, self.current_vib, self.current_curr
+            self.current_temp,
+            self.current_vib,
+            self.current_curr,
+            is_hardware=is_hardware,
+            vibration_digital=self.current_vibration_digital,
+            humidity=self.current_humidity,
+            rpm=self.current_rpm
         )
         prediction = predict_machine_health(
-            self.current_temp, self.current_vib, self.current_curr
+            self.current_temp,
+            self.current_vib,
+            self.current_curr,
+            is_hardware=is_hardware
         )
+
+        # Stale state handling when physical hardware disconnected
+        if is_stale:
+            status_text = "Hardware Disconnected – Waiting for ESP32 Data"
+            fault_title = "Hardware Connection Lost"
+            fault_explanation = (
+                f"No telemetry received from ESP32 edge node for {int(seconds_since)} seconds "
+                f"(timeout threshold: {int(self.hardware_timeout_seconds)}s). Retaining last known sensor values as stale."
+            )
+            recommended_action = (
+                "Verify ESP32 power supply, 2.4GHz Wi-Fi connectivity, and confirm FastAPI server IP accessibility."
+            )
+        else:
+            status_text = fault_eval["status"]
+            fault_title = fault_eval["fault"]
+            fault_explanation = fault_eval["fault_explanation"]
+            recommended_action = fault_eval["recommended_action"]
 
         res = {
             "machine_id": self.id,
@@ -232,15 +352,32 @@ class Machine:
             "next_maintenance": self.next_maintenance,
             "source": self.source,
             "simulation_mode": self.simulation_mode,
+            # Core Telemetry
             "temperature": self.current_temp,
             "vibration": self.current_vib,
             "current": self.current_curr,
+            # Extended Hardware Telemetry
+            "humidity": self.current_humidity,
+            "rpm": self.current_rpm,
+            "accel_x": self.current_accel_x,
+            "accel_y": self.current_accel_y,
+            "accel_z": self.current_accel_z,
+            "accel_magnitude": self.current_accel_magnitude,
+            "vibration_digital": self.current_vibration_digital,
+            "esp32_status": self.esp32_status,
+            "device_timestamp": self.device_timestamp,
+            # Hardware Status & Staleness
+            "hardware_connection_status": hardware_connection_status,
+            "is_stale": is_stale,
+            "seconds_since_telemetry": seconds_since,
+            "hardware_message": hardware_message,
+            # Diagnostics & AI
             "health": health_eval["health"],
-            "status": fault_eval["status"],
-            "fault": fault_eval["fault"],
-            "severity": fault_eval["severity"],
-            "fault_explanation": fault_eval["fault_explanation"],
-            "recommended_action": fault_eval["recommended_action"],
+            "status": status_text,
+            "fault": fault_title,
+            "severity": fault_eval["severity"] if not is_stale else "Warning",
+            "fault_explanation": fault_explanation,
+            "recommended_action": recommended_action,
             "warnings": fault_eval["warnings"],
             "faults": fault_eval["faults"],
             "recommendations": fault_eval["recommendations"],
@@ -265,17 +402,17 @@ class Machine:
 class MachineManager:
     def __init__(self):
         self.machines: Dict[str, Machine] = {
-            # --- MOTOR / PUMP FLEET (Original Assets Retained) ---
+            # --- MOTOR / PUMP FLEET (MTR-001 is designated physical ESP32 Edge Node) ---
             "MTR-001": Machine(
                 machine_id="MTR-001",
-                name="Motor Pump 01",
+                name="Motor Pump 01 (ESP32 Hardware Rig)",
                 machine_type="Industrial Motor Pump",
                 category="Motor / Pump",
-                location="Production Floor A",
+                location="Production Floor A (IoT Bench)",
                 production_line="Line A",
-                base_temp=66.5,
-                base_vib=2.8,
-                base_curr=6.5,
+                base_temp=32.5,
+                base_vib=1.2,
+                base_curr=3.4,
                 operating_hours=4280,
                 manufacturer="Siemens Energy",
                 model="1LE1503-1BB23",
@@ -283,6 +420,8 @@ class MachineManager:
                 installed_date="2022-03-10",
                 last_maintenance="2026-07-15",
                 next_maintenance="2026-10-15",
+                base_humidity=58.0,
+                base_rpm=1420.0,
             ),
             "MTR-002": Machine(
                 machine_id="MTR-002",
@@ -321,7 +460,7 @@ class MachineManager:
                 next_maintenance="2026-09-25",
             ),
 
-            # --- INDUSTRIAL CNC FLEET (Added for Industry 4.0 Scope) ---
+            # --- INDUSTRIAL CNC FLEET ---
             "CNC-001": Machine(
                 machine_id="CNC-001",
                 name="CNC Milling Machine 01",
@@ -459,6 +598,7 @@ class MachineManager:
                 "current": m.current_curr,
                 "operating_hours": m.operating_hours,
                 "is_cnc": m.is_cnc,
+                "hardware_connection_status": m.get_full_status()["hardware_connection_status"],
             }
             for m in self.machines.values()
         ]
@@ -468,7 +608,7 @@ class MachineManager:
         now = datetime.now()
         for idx, m in enumerate(self.machines.values()):
             m_status = m.get_full_status()
-            if m_status["status"] != "Normal":
+            if m_status["status"] not in ("Normal", "Hardware Disconnected – Waiting for ESP32 Data"):
                 alerts.append({
                     "id": f"ALT-{1000 + idx}",
                     "machine_id": m.id,
@@ -536,7 +676,7 @@ class MachineManager:
                 {
                     "id": "MNT-2026-077",
                     "machine_id": "MTR-001",
-                    "machine_name": "Motor Pump 01",
+                    "machine_name": "Motor Pump 01 (ESP32 Hardware Rig)",
                     "type": "Inspection & Lubrication",
                     "date": "2026-07-15",
                     "technician": "Harish kumar A",
@@ -600,4 +740,3 @@ class MachineManager:
 
 # Singleton instance
 manager = MachineManager()
-

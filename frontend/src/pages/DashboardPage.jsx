@@ -9,9 +9,14 @@ import {
     WifiOff,
     Gauge,
     Cpu,
-    CheckCircle2,
     Layers,
-    ArrowRight
+    ArrowRight,
+    Radio,
+    Droplets,
+    RotateCw,
+    ShieldAlert,
+    AlertTriangle,
+    Compass
 } from "lucide-react";
 import { Link } from "react-router-dom";
 
@@ -21,11 +26,10 @@ import FaultDetection from "../components/FaultDetection";
 import AIPrediction from "../components/AIPrediction";
 import Chatbot from "../components/Chatbot";
 import SettingsSection from "../components/SettingsSection";
-
-const API_BASE_URL = "http://127.0.0.1:8000";
+import { API_BASE_URL } from "../config/api";
 
 const DEFAULT_MACHINES = [
-    { id: "MTR-001", name: "Motor Pump 01", type: "Industrial Motor Pump", location: "Production Floor A" },
+    { id: "MTR-001", name: "Motor Pump 01 (ESP32 Hardware Rig)", type: "Industrial Motor Pump", location: "Production Floor A (IoT Bench)" },
     { id: "MTR-002", name: "Motor Pump 02", type: "Industrial Motor Pump", location: "Production Floor B" },
     { id: "MTR-003", name: "Cooling Fan 01", type: "Cooling Air System", location: "Production Floor C" },
     { id: "CNC-001", name: "CNC Milling Machine 01", type: "5-Axis CNC Milling Center", location: "High-Precision Bay A" },
@@ -45,12 +49,29 @@ export default function DashboardPage({ onTelemetrySync }) {
     /* =========================================================
        TELEMETRY & SENSOR DATA
     ========================================================= */
-    const [temperature, setTemperature] = useState(66.5);
-    const [vibration, setVibration] = useState(2.8);
-    const [current, setCurrent] = useState(6.5);
+    const [temperature, setTemperature] = useState(32.5);
+    const [vibration, setVibration] = useState(1.2);
+    const [current, setCurrent] = useState(3.4);
+    const [humidity, setHumidity] = useState(58.0);
+    const [rpm, setRpm] = useState(1450.0);
+    const [accelX, setAccelX] = useState(0.02);
+    const [accelY, setAccelY] = useState(0.05);
+    const [accelZ, setAccelZ] = useState(9.81);
+    const [accelMagnitude, setAccelMagnitude] = useState(9.81);
+    const [vibrationDigital, setVibrationDigital] = useState(0);
     const [health, setHealth] = useState(100);
     const [sensorHistory, setSensorHistory] = useState([]);
     const [cncMetrics, setCncMetrics] = useState(null);
+
+    /* =========================================================
+       HARDWARE CONNECTION & STALENESS
+    ========================================================= */
+    const [hardwareStatus, setHardwareStatus] = useState("Waiting for device");
+    const [isStale, setIsStale] = useState(false);
+    const [secondsSinceTelemetry, setSecondsSinceTelemetry] = useState(null);
+    const [hardwareMessage, setHardwareMessage] = useState("");
+    const [dataSource, setDataSource] = useState("simulated");
+    const [simulationMode, setSimulationMode] = useState("normal");
 
     /* =========================================================
        DIAGNOSTICS & FAULT DATA
@@ -61,8 +82,6 @@ export default function DashboardPage({ onTelemetrySync }) {
     const [recommendedAction, setRecommendedAction] = useState("");
     const [warnings, setWarnings] = useState([]);
     const [faults, setFaults] = useState([]);
-    const [dataSource, setDataSource] = useState("simulated");
-    const [simulationMode, setSimulationMode] = useState("normal");
 
     /* =========================================================
        AI PREDICTION STATE
@@ -74,7 +93,8 @@ export default function DashboardPage({ onTelemetrySync }) {
         recommendation: "Machine condition is currently stable. Operational parameters within normal tolerances.",
         anomaly_score: 0.02,
         estimated_rul_hours: 1000,
-        model_version: "ESA-EdgeAI-v1.2"
+        model_version: "ESA-EdgeAI-v1.2",
+        ai_model_status: "AI Model Not Available – Using Sensor-Based Fault Detection"
     });
 
     /* =========================================================
@@ -95,7 +115,7 @@ export default function DashboardPage({ onTelemetrySync }) {
     ]);
 
     /* =========================================================
-       FETCH TELEMETRY CYCLE
+       FETCH TELEMETRY CYCLE (2000ms Interval)
     ========================================================= */
     const fetchTelemetry = useCallback(async () => {
         try {
@@ -109,7 +129,7 @@ export default function DashboardPage({ onTelemetrySync }) {
             const timeStr = new Date().toLocaleTimeString();
             setLastUpdated(timeStr);
 
-            // Telemetry updates
+            // Core Telemetry
             setTemperature(data.temperature);
             setVibration(data.vibration);
             setCurrent(data.current);
@@ -120,8 +140,23 @@ export default function DashboardPage({ onTelemetrySync }) {
             setRecommendedAction(data.recommended_action);
             setWarnings(data.warnings || []);
             setFaults(data.faults || []);
+
+            // Extended ESP32 Hardware Telemetry
+            setHumidity(data.humidity !== undefined ? data.humidity : 55.0);
+            setRpm(data.rpm !== undefined ? data.rpm : 1450.0);
+            setAccelX(data.accel_x !== undefined ? data.accel_x : 0.0);
+            setAccelY(data.accel_y !== undefined ? data.accel_y : 0.0);
+            setAccelZ(data.accel_z !== undefined ? data.accel_z : 9.81);
+            setAccelMagnitude(data.accel_magnitude !== undefined ? data.accel_magnitude : 9.81);
+            setVibrationDigital(data.vibration_digital !== undefined ? data.vibration_digital : 0);
+
+            // Hardware Connection & Staleness
             setDataSource(data.source || "simulated");
             setSimulationMode(data.simulation_mode || "normal");
+            setHardwareStatus(data.hardware_connection_status || "Waiting for device");
+            setIsStale(Boolean(data.is_stale));
+            setSecondsSinceTelemetry(data.seconds_since_telemetry);
+            setHardwareMessage(data.hardware_message || "");
             setCncMetrics(data.cnc_metrics || null);
 
             if (onTelemetrySync) {
@@ -129,7 +164,9 @@ export default function DashboardPage({ onTelemetrySync }) {
                     machineId: selectedMachine,
                     machineName: data.name,
                     status: data.status,
-                    connectionStatus: "Connected"
+                    connectionStatus: "Connected",
+                    hardwareStatus: data.hardware_connection_status,
+                    isStale: data.is_stale
                 });
             }
 
@@ -142,7 +179,9 @@ export default function DashboardPage({ onTelemetrySync }) {
                         time: timeStr,
                         temperature: data.temperature,
                         vibration: data.vibration,
-                        current: data.current
+                        current: data.current,
+                        humidity: data.humidity || 55.0,
+                        rpm: data.rpm || 1450.0,
                     };
                     return [...prev, sample].slice(-20);
                 });
@@ -183,10 +222,10 @@ export default function DashboardPage({ onTelemetrySync }) {
         fetchMachines();
     }, []);
 
-    // Active polling interval (3000ms)
+    // Active polling interval (2000ms matching ESP32 transmit interval)
     useEffect(() => {
         fetchTelemetry();
-        const interval = setInterval(fetchTelemetry, 3000);
+        const interval = setInterval(fetchTelemetry, 2000);
         return () => clearInterval(interval);
     }, [fetchTelemetry]);
 
@@ -229,7 +268,7 @@ export default function DashboardPage({ onTelemetrySync }) {
                 ...prev,
                 {
                     sender: "bot",
-                    text: "⚠️ Unable to connect to the AI diagnostic backend. Please verify that the FastAPI backend server is running on port 8000."
+                    text: `⚠️ Unable to connect to the AI diagnostic backend at ${API_BASE_URL}. Please verify that the FastAPI backend server is running.`
                 }
             ]);
         } finally {
@@ -258,18 +297,30 @@ export default function DashboardPage({ onTelemetrySync }) {
     };
 
     /* =========================================================
-       HELPERS
+       HELPERS & THRESHOLD RATINGS
     ========================================================= */
     const getStatusClass = (status) => {
         if (!status) return "normal";
+        if (status.includes("Disconnected")) return "critical";
         return status.toLowerCase().replace(/\s+/g, "-");
     };
 
     const activeMachineObj = machines.find((m) => m.id === selectedMachine) || machines[0];
+    const isHardwareActive = dataSource === "hardware" || (selectedMachine === "MTR-001" && hardwareStatus === "Connected");
 
-    const getTempStatus = (val) => (val >= 80 ? "Critical" : val >= 70 ? "Warning" : "Normal");
-    const getVibStatus = (val) => (val >= 8 ? "Critical" : val >= 5 ? "Warning" : "Normal");
-    const getCurrStatus = (val) => (val >= 12 ? "Critical" : val >= 10 ? "Warning" : "Normal");
+    // Dynamic thresholds (Hardware demo limits for ESP32 vs standard fleet limits)
+    const getTempStatus = (val) => {
+        if (isHardwareActive) return val >= 50 ? "Critical" : val >= 40 ? "Warning" : "Normal";
+        return val >= 80 ? "Critical" : val >= 70 ? "Warning" : "Normal";
+    };
+    const getVibStatus = (val) => {
+        if (isHardwareActive) return val >= 4.0 ? "Critical" : val >= 2.0 ? "Warning" : "Normal";
+        return val >= 8 ? "Critical" : val >= 5 ? "Warning" : "Normal";
+    };
+    const getCurrStatus = (val) => {
+        if (isHardwareActive) return val >= 10.0 ? "Critical" : val >= 5.0 ? "Warning" : "Normal";
+        return val >= 12 ? "Critical" : val >= 10 ? "Warning" : "Normal";
+    };
 
     return (
         <div className="dashboard-content">
@@ -298,6 +349,78 @@ export default function DashboardPage({ onTelemetrySync }) {
                         </div>
                     </div>
                 </div>
+
+                {/* HARDWARE CONNECTION NOTIFICATION BANNER */}
+                {isStale ? (
+                    <div style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "12px",
+                        background: "rgba(239, 68, 68, 0.15)",
+                        border: "1px solid rgba(239, 68, 68, 0.4)",
+                        borderRadius: "10px",
+                        padding: "12px 18px",
+                        marginBottom: "16px",
+                        color: "#FCA5A5"
+                    }}>
+                        <AlertTriangle size={22} color="#EF4444" style={{ flexShrink: 0 }} />
+                        <div style={{ flex: 1 }}>
+                            <strong style={{ display: "block", fontSize: "14px", color: "#F87171" }}>
+                                Hardware Disconnected – Waiting for ESP32 Data
+                            </strong>
+                            <span style={{ fontSize: "12px", color: "#CBD5E1" }}>
+                                {secondsSinceTelemetry !== null
+                                    ? `No telemetry packets received for ${Math.round(secondsSinceTelemetry)}s (timeout: 10s). `
+                                    : "No telemetry packets received. "}
+                                Last known sensor readings are retained below as frozen historical data.
+                            </span>
+                        </div>
+                        <span style={{
+                            fontSize: "11px",
+                            fontWeight: "700",
+                            padding: "3px 8px",
+                            borderRadius: "4px",
+                            background: "rgba(239, 68, 68, 0.25)",
+                            border: "1px solid rgba(239, 68, 68, 0.5)",
+                            color: "#EF4444"
+                        }}>
+                            STALE DATA
+                        </span>
+                    </div>
+                ) : dataSource === "hardware" ? (
+                    <div style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "12px",
+                        background: "rgba(0, 229, 191, 0.12)",
+                        border: "1px solid rgba(0, 229, 191, 0.35)",
+                        borderRadius: "10px",
+                        padding: "12px 18px",
+                        marginBottom: "16px",
+                        color: "#00E5BF"
+                    }}>
+                        <Radio size={20} color="#00E5BF" style={{ flexShrink: 0 }} />
+                        <div style={{ flex: 1 }}>
+                            <strong style={{ display: "block", fontSize: "13.5px", color: "#F8FAFC" }}>
+                                ESP32 Physical Hardware Node Connected ({selectedMachine})
+                            </strong>
+                            <span style={{ fontSize: "12px", color: "#94A3B8" }}>
+                                Ingesting physical sensor telemetry (DHT11, ADXL345, SW-420, ACS712 20A, A3144 Hall Effect) refreshed every 2 seconds.
+                            </span>
+                        </div>
+                        <span style={{
+                            fontSize: "11px",
+                            fontWeight: "700",
+                            padding: "3px 10px",
+                            borderRadius: "20px",
+                            background: "rgba(0, 229, 191, 0.2)",
+                            border: "1px solid #00E5BF",
+                            color: "#00E5BF"
+                        }}>
+                            ● LIVE EDGE HARDWARE
+                        </span>
+                    </div>
+                ) : null}
 
                 {/* HERO BANNER CARD */}
                 <div className="dashboard-hero">
@@ -332,16 +455,20 @@ export default function DashboardPage({ onTelemetrySync }) {
 
                                 <div className="hero-mini-card">
                                     <div className="hero-mini-icon">
-                                        {connectionStatus === "Connected" ? (
-                                            <Wifi size={18} />
-                                        ) : (
+                                        {hardwareStatus === "Connected" ? (
+                                            <Radio size={18} color="#00E5BF" />
+                                        ) : isStale ? (
                                             <WifiOff size={18} color="#EF4444" />
+                                        ) : (
+                                            <Wifi size={18} color="#94A3B8" />
                                         )}
                                     </div>
                                     <div>
-                                        <span>Backend Connection</span>
-                                        <strong style={{ color: connectionStatus === "Connected" ? "#10B981" : "#EF4444" }}>
-                                            {connectionStatus.toUpperCase()}
+                                        <span>ESP32 Hardware</span>
+                                        <strong style={{
+                                            color: hardwareStatus === "Connected" ? "#00E5BF" : isStale ? "#EF4444" : "#94A3B8"
+                                        }}>
+                                            {hardwareStatus.toUpperCase()}
                                         </strong>
                                     </div>
                                 </div>
@@ -351,9 +478,9 @@ export default function DashboardPage({ onTelemetrySync }) {
                                         <Cpu size={18} />
                                     </div>
                                     <div>
-                                        <span>Data Stream</span>
-                                        <strong style={{ color: "#00E5BF" }}>
-                                            {dataSource.toUpperCase()}
+                                        <span>Telemetry Source</span>
+                                        <strong style={{ color: dataSource === "hardware" ? "#00E5BF" : "#8B5CF6" }}>
+                                            {dataSource.toUpperCase()} {isStale ? "(STALE)" : ""}
                                         </strong>
                                     </div>
                                 </div>
@@ -383,6 +510,7 @@ export default function DashboardPage({ onTelemetrySync }) {
 
                     <div className="last-updated">
                         Last Telemetry Sync: <strong>{lastUpdated}</strong>
+                        {isStale && <span style={{ color: "#EF4444", marginLeft: "6px" }}>(FROZEN)</span>}
                     </div>
                 </div>
             </section>
@@ -443,7 +571,7 @@ export default function DashboardPage({ onTelemetrySync }) {
                     </div>
                 </div>
 
-                {/* METRICS GRID */}
+                {/* PRIMARY METRICS GRID */}
                 <div className="metrics-grid">
                     <MetricCard
                         title="Temperature"
@@ -451,25 +579,25 @@ export default function DashboardPage({ onTelemetrySync }) {
                         unit="°C"
                         icon={<Thermometer size={26} />}
                         status={getTempStatus(temperature)}
-                        thresholdInfo="Warn >= 70 | Crit >= 80"
+                        thresholdInfo={isHardwareActive ? "Demo: Warn >= 40 | Crit >= 50" : "Fleet: Warn >= 70 | Crit >= 80"}
                     />
 
                     <MetricCard
                         title="Vibration"
                         value={vibration}
-                        unit="mm/s"
+                        unit={isHardwareActive ? "m/s²" : "mm/s"}
                         icon={<Activity size={26} />}
                         status={getVibStatus(vibration)}
-                        thresholdInfo="Warn >= 5.0 | Crit >= 8.0"
+                        thresholdInfo={isHardwareActive ? "Demo: Warn >= 2.0 | Crit >= 4.0" : "Fleet: Warn >= 5.0 | Crit >= 8.0"}
                     />
 
                     <MetricCard
-                        title="Current"
+                        title="Motor Current"
                         value={current}
                         unit="A"
                         icon={<Zap size={26} />}
                         status={getCurrStatus(current)}
-                        thresholdInfo="Warn >= 10.0 | Crit >= 12.0"
+                        thresholdInfo={isHardwareActive ? "Demo: Warn >= 5.0 | Crit >= 10.0" : "Fleet: Warn >= 10.0 | Crit >= 12.0"}
                     />
 
                     <MetricCard
@@ -482,9 +610,90 @@ export default function DashboardPage({ onTelemetrySync }) {
                     />
                 </div>
 
+                {/* ESP32 PHYSICAL SENSORS EXTENSION BAR */}
+                <div style={{
+                    marginTop: "16px",
+                    background: "#121A22",
+                    border: "1px solid rgba(0, 229, 191, 0.2)",
+                    borderRadius: "14px",
+                    padding: "16px 20px"
+                }}>
+                    <div style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        marginBottom: "12px",
+                        flexWrap: "wrap",
+                        gap: "8px"
+                    }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                            <Radio size={16} color="#00E5BF" />
+                            <strong style={{ fontSize: "13px", color: "#F8FAFC", letterSpacing: "0.5px" }}>
+                                ESP32 PHYSICAL SENSOR TELEMETRY RIG (MTR-001)
+                            </strong>
+                        </div>
+                        <span style={{ fontSize: "11px", color: "#64748B" }}>
+                            Sensors: DHT11 • ADXL345 • SW-420 • ACS712 20A • A3144 Hall Effect
+                        </span>
+                    </div>
+
+                    <div style={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+                        gap: "12px"
+                    }}>
+                        <div style={{ background: "#16222E", padding: "12px 14px", borderRadius: "10px", border: "1px solid rgba(148,163,184,0.12)" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "#38BDF8", fontSize: "11px", fontWeight: "600" }}>
+                                <Droplets size={14} /> RELATIVE HUMIDITY (DHT11)
+                            </div>
+                            <div style={{ fontSize: "20px", fontWeight: "800", color: "#F8FAFC", marginTop: "4px" }}>
+                                {humidity !== undefined && humidity !== null ? humidity : "--"} <span style={{ fontSize: "13px", fontWeight: "600", color: "#94A3B8" }}>%</span>
+                            </div>
+                            <div style={{ fontSize: "10px", color: "#64748B", marginTop: "2px" }}>Normal: 30–80%</div>
+                        </div>
+
+                        <div style={{ background: "#16222E", padding: "12px 14px", borderRadius: "10px", border: "1px solid rgba(148,163,184,0.12)" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "#F59E0B", fontSize: "11px", fontWeight: "600" }}>
+                                <RotateCw size={14} /> MOTOR SHAFT SPEED (A3144)
+                            </div>
+                            <div style={{ fontSize: "20px", fontWeight: "800", color: "#F8FAFC", marginTop: "4px" }}>
+                                {rpm !== undefined && rpm !== null ? rpm : "--"} <span style={{ fontSize: "13px", fontWeight: "600", color: "#94A3B8" }}>RPM</span>
+                            </div>
+                            <div style={{ fontSize: "10px", color: "#64748B", marginTop: "2px" }}>Hall Interrupt Tachometer</div>
+                        </div>
+
+                        <div style={{ background: "#16222E", padding: "12px 14px", borderRadius: "10px", border: "1px solid rgba(148,163,184,0.12)" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", color: vibrationDigital === 1 ? "#EF4444" : "#00E5BF", fontSize: "11px", fontWeight: "600" }}>
+                                <ShieldAlert size={14} /> DIGITAL SHOCK (SW-420)
+                            </div>
+                            <div style={{
+                                fontSize: "16px",
+                                fontWeight: "800",
+                                color: vibrationDigital === 1 ? "#EF4444" : "#00E5BF",
+                                marginTop: "6px"
+                            }}>
+                                {vibrationDigital === 1 ? "SHOCK DETECTED" : "NORMAL (STABLE)"}
+                            </div>
+                            <div style={{ fontSize: "10px", color: "#64748B", marginTop: "4px" }}>Spring-Type Digital Sensor</div>
+                        </div>
+
+                        <div style={{ background: "#16222E", padding: "12px 14px", borderRadius: "10px", border: "1px solid rgba(148,163,184,0.12)" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "#8B5CF6", fontSize: "11px", fontWeight: "600" }}>
+                                <Compass size={14} /> TRIAXIAL ACCEL (ADXL345)
+                            </div>
+                            <div style={{ fontSize: "12.5px", fontWeight: "700", color: "#F8FAFC", marginTop: "4px" }}>
+                                X: {accelX} | Y: {accelY} | Z: {accelZ}
+                            </div>
+                            <div style={{ fontSize: "10px", color: "#94A3B8", marginTop: "2px" }}>
+                                Vector Mag: <strong style={{ color: "#00E5BF" }}>{accelMagnitude} m/s²</strong>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 {/* CNC SPECIFIC METRICS CHIP (IF APPLICABLE) */}
                 {cncMetrics && (
-                    <div className="cnc-metrics-strip">
+                    <div className="cnc-metrics-strip" style={{ marginTop: "16px" }}>
                         <div className="cnc-strip-item">
                             <span>Spindle Speed</span>
                             <strong>{cncMetrics.spindle_speed} RPM</strong>
@@ -529,7 +738,7 @@ export default function DashboardPage({ onTelemetrySync }) {
 
                     <div className="section-live-status">
                         <span className="status-dot"></span>
-                        LIVE STREAM
+                        {isStale ? "FROZEN (STALE)" : "LIVE STREAM (2s)"}
                     </div>
                 </div>
 
@@ -541,7 +750,7 @@ export default function DashboardPage({ onTelemetrySync }) {
                     <div className="trend-line">
                         <div>
                             <span>Thermal Sensor Stream</span>
-                            <small>RTD / Thermocouple (°C)</small>
+                            <small>DHT11 Temperature (°C)</small>
                         </div>
                         <strong style={{ color: getTempStatus(temperature) === "Critical" ? "#EF4444" : getTempStatus(temperature) === "Warning" ? "#F59E0B" : "#F8FAFC" }}>
                             {temperature} °C
@@ -550,21 +759,41 @@ export default function DashboardPage({ onTelemetrySync }) {
 
                     <div className="trend-line">
                         <div>
-                            <span>Vibration Velocity Stream</span>
-                            <small>Triaxial Accelerometer RMS (mm/s)</small>
+                            <span>Relative Humidity Stream</span>
+                            <small>DHT11 Capacitive Humidity (%)</small>
                         </div>
-                        <strong style={{ color: getVibStatus(vibration) === "Critical" ? "#EF4444" : getVibStatus(vibration) === "Warning" ? "#F59E0B" : "#8B5CF6" }}>
-                            {vibration} mm/s
+                        <strong style={{ color: "#38BDF8" }}>
+                            {humidity} %
                         </strong>
                     </div>
 
                     <div className="trend-line">
                         <div>
-                            <span>Electrical Load Stream</span>
-                            <small>Current Transformer RMS (A)</small>
+                            <span>Vibration & Accelerometer</span>
+                            <small>ADXL345 Triaxial Deviation (m/s²)</small>
+                        </div>
+                        <strong style={{ color: getVibStatus(vibration) === "Critical" ? "#EF4444" : getVibStatus(vibration) === "Warning" ? "#F59E0B" : "#8B5CF6" }}>
+                            {vibration} m/s²
+                        </strong>
+                    </div>
+
+                    <div className="trend-line">
+                        <div>
+                            <span>Electrical Current Stream</span>
+                            <small>ACS712 20A Hall Effect (A)</small>
                         </div>
                         <strong style={{ color: getCurrStatus(current) === "Critical" ? "#EF4444" : getCurrStatus(current) === "Warning" ? "#F59E0B" : "#00E5BF" }}>
                             {current} A
+                        </strong>
+                    </div>
+
+                    <div className="trend-line">
+                        <div>
+                            <span>Motor Shaft Speed</span>
+                            <small>A3144 Hall Effect Sensor (RPM)</small>
+                        </div>
+                        <strong style={{ color: "#F59E0B" }}>
+                            {rpm} RPM
                         </strong>
                     </div>
                 </div>

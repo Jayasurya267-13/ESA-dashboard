@@ -17,8 +17,7 @@ import {
     Clock,
     MapPin
 } from "lucide-react";
-
-const API_BASE_URL = "http://127.0.0.1:8000";
+import { API_BASE_URL } from "../config/api";
 
 export default function MachinesPage() {
     const [machines, setMachines] = useState([]);

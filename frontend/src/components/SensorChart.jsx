@@ -39,6 +39,15 @@ const CustomTooltip = ({ active, payload, label }) => {
 function SensorChart({ data }) {
     const [filter, setFilter] = useState("all");
 
+    const filterButtons = [
+        { id: "all", label: "All Sensors" },
+        { id: "temp", label: "Temperature" },
+        { id: "vib", label: "Vibration" },
+        { id: "curr", label: "Current" },
+        { id: "hum", label: "Humidity" },
+        { id: "rpm", label: "RPM (Hall)" },
+    ];
+
     return (
         <div className="sensor-chart-container" style={{ width: "100%" }}>
             <div style={{
@@ -52,13 +61,8 @@ function SensorChart({ data }) {
                 <span style={{ fontSize: "12px", color: "#94A3B8", fontWeight: "600", textTransform: "uppercase", letterSpacing: "0.5px" }}>
                     Telemetry Stream (Last 20 Samples)
                 </span>
-                <div style={{ display: "flex", gap: "6px" }}>
-                    {[
-                        { id: "all", label: "All Sensors" },
-                        { id: "temp", label: "Temperature" },
-                        { id: "vib", label: "Vibration" },
-                        { id: "curr", label: "Current" }
-                    ].map((btn) => (
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                    {filterButtons.map((btn) => (
                         <button
                             key={btn.id}
                             onClick={() => setFilter(btn.id)}
@@ -91,23 +95,35 @@ function SensorChart({ data }) {
                             tick={{ fontSize: 11, fill: "#94A3B8" }}
                         />
 
-                        {/* Left axis for Temperature (40-100 °C) */}
+                        {/* Left axis: Temperature (20-100 °C) or Humidity (0-100%) */}
                         <YAxis
                             yAxisId="left"
-                            domain={[40, 100]}
+                            domain={filter === "hum" ? [0, 100] : [20, 100]}
                             stroke="#64748B"
                             tick={{ fontSize: 11, fill: "#94A3B8" }}
-                            label={{ value: "°C", angle: -90, position: "insideLeft", fill: "#64748B", fontSize: 10 }}
+                            label={{
+                                value: filter === "hum" ? "%" : "°C",
+                                angle: -90,
+                                position: "insideLeft",
+                                fill: "#64748B",
+                                fontSize: 10
+                            }}
                         />
 
-                        {/* Right axis for Vibration (0-10 mm/s) and Current (0-15 A) */}
+                        {/* Right axis: Vibration (0-15 mm/s or m/s²), Current (0-15 A), or RPM */}
                         <YAxis
                             yAxisId="right"
                             orientation="right"
-                            domain={[0, 15]}
+                            domain={filter === "rpm" ? [0, "auto"] : [0, 15]}
                             stroke="#64748B"
                             tick={{ fontSize: 11, fill: "#94A3B8" }}
-                            label={{ value: "mm/s | A", angle: 90, position: "insideRight", fill: "#64748B", fontSize: 10 }}
+                            label={{
+                                value: filter === "rpm" ? "RPM" : "m/s² | A",
+                                angle: 90,
+                                position: "insideRight",
+                                fill: "#64748B",
+                                fontSize: 10
+                            }}
                         />
 
                         <Tooltip content={<CustomTooltip />} />
@@ -136,7 +152,7 @@ function SensorChart({ data }) {
                                 dataKey="vibration"
                                 stroke="#7C5CFC"
                                 strokeWidth={2.2}
-                                name="Vibration (mm/s)"
+                                name="Vibration (m/s²)"
                                 dot={false}
                                 activeDot={{ r: 5, fill: "#7C5CFC" }}
                             />
@@ -152,6 +168,32 @@ function SensorChart({ data }) {
                                 name="Current (A)"
                                 dot={false}
                                 activeDot={{ r: 5, fill: "#00C9A7" }}
+                            />
+                        )}
+
+                        {(filter === "all" || filter === "hum") && (
+                            <Line
+                                yAxisId="left"
+                                type="monotone"
+                                dataKey="humidity"
+                                stroke="#38BDF8"
+                                strokeWidth={2}
+                                name="Humidity (%)"
+                                dot={false}
+                                activeDot={{ r: 5, fill: "#38BDF8" }}
+                            />
+                        )}
+
+                        {filter === "rpm" && (
+                            <Line
+                                yAxisId="right"
+                                type="monotone"
+                                dataKey="rpm"
+                                stroke="#F59E0B"
+                                strokeWidth={2.2}
+                                name="Motor Speed (RPM)"
+                                dot={false}
+                                activeDot={{ r: 5, fill: "#F59E0B" }}
                             />
                         )}
                     </LineChart>

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Settings, Sliders, Cpu, Activity, Check } from "lucide-react";
+import { API_BASE_URL } from "../config/api";
 
 function SettingsSection({
     activeMachineId,
@@ -24,9 +25,11 @@ function SettingsSection({
     };
 
     const thresholds = [
-        { parameter: "Temperature", unit: "°C", normal: "< 70.0", warning: "70.0 – 79.9", critical: ">= 80.0" },
-        { parameter: "Vibration", unit: "mm/s", normal: "< 5.0", warning: "5.0 – 7.99", critical: ">= 8.0" },
-        { parameter: "Current", unit: "A", normal: "< 10.0", warning: "10.0 – 11.99", critical: ">= 12.0" }
+        { parameter: "Temperature", unit: "°C", normal: "< 40.0 (Demo) / < 70.0 (Fleet)", warning: "40.0–49.9 / 70.0–79.9", critical: ">= 50.0 / >= 80.0" },
+        { parameter: "Vibration Deviation", unit: "m/s²", normal: "< 2.0", warning: "2.0 – 3.99", critical: ">= 4.0" },
+        { parameter: "Motor Current", unit: "A", normal: "< 5.0", warning: "5.0 – 9.99", critical: ">= 10.0" },
+        { parameter: "Relative Humidity", unit: "%", normal: "30.0 – 79.9", warning: "80.0 – 89.9", critical: ">= 90.0" },
+        { parameter: "Motor Speed", unit: "RPM", normal: "600 – 3200", warning: "< 500 or > 3500", critical: "> 4200" }
     ];
 
     return (
@@ -46,7 +49,7 @@ function SettingsSection({
                 <div className="panel" style={{ padding: "24px" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "16px" }}>
                         <Sliders size={20} color="#00E5BF" />
-                        <h3 style={{ margin: 0, fontSize: "16px", color: "#F8FAFC" }}>Standard Sensor Thresholds</h3>
+                        <h3 style={{ margin: 0, fontSize: "16px", color: "#F8FAFC" }}>Sensor Safety Threshold Matrix</h3>
                     </div>
 
                     <div style={{ overflowX: "auto" }}>
@@ -128,10 +131,10 @@ function SettingsSection({
                 <div className="panel" style={{ padding: "24px" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "12px" }}>
                         <Cpu size={20} color="#00E5BF" />
-                        <h3 style={{ margin: 0, fontSize: "16px", color: "#F8FAFC" }}>Physical Hardware Gateway</h3>
+                        <h3 style={{ margin: 0, fontSize: "16px", color: "#F8FAFC" }}>ESP32 Physical Hardware Gateway</h3>
                     </div>
                     <p style={{ fontSize: "12px", color: "#94A3B8", margin: "0 0 12px", lineHeight: 1.5 }}>
-                        Connect physical sensors (DS18B20 / RTD, MPU6050, SCT-013 CT) via ESP32, Raspberry Pi, or edge gateway.
+                        Transmit telemetry from ESP32 DevKit V1 (DHT11, ADXL345, SW-420, ACS712 20A, A3144 Hall) via HTTP POST.
                     </p>
 
                     <div style={{
@@ -144,11 +147,33 @@ function SettingsSection({
                         color: "#00E5BF",
                         wordBreak: "break-all"
                     }}>
-                        POST http://127.0.0.1:8000/api/telemetry
+                        POST {API_BASE_URL}/api/telemetry
                     </div>
 
-                    <div style={{ marginTop: "10px", fontSize: "11px", color: "#64748B" }}>
-                        Payload: {"{"} "machine_id": "{activeMachineId}", "temperature": 68.5, "vibration": 2.4, "current": 6.2 {"}"}
+                    <div style={{
+                        marginTop: "10px",
+                        padding: "10px",
+                        background: "#16222E",
+                        borderRadius: "6px",
+                        fontSize: "11px",
+                        fontFamily: "monospace",
+                        color: "#94A3B8",
+                        lineHeight: 1.5
+                    }}>
+                        {`{
+  "machine_id": "${activeMachineId}",
+  "temperature": 32.5,
+  "humidity": 62.0,
+  "current": 4.2,
+  "rpm": 1450,
+  "accel_x": 0.05,
+  "accel_y": 0.02,
+  "accel_z": 9.81,
+  "accel_magnitude": 9.81,
+  "vibration": 0.08,
+  "vibration_digital": 0,
+  "machine_status": "Normal"
+}`}
                     </div>
                 </div>
             </div>
