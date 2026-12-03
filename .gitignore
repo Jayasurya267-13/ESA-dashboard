@@ -49,3 +49,6 @@ database/*.sqlite3
 
 .DS_Store
 Thumbs.db
+
+# Hardware secrets
+hardware/secrets.h
