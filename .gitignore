@@ -52,3 +52,8 @@ Thumbs.db
 
 # Hardware secrets
 hardware/secrets.h
+# AI collected datasets (keep raw telemetry local)
+ai/datasets/
+
+# Hardware secrets in nested firmware folders
+hardware/**/secrets.h
