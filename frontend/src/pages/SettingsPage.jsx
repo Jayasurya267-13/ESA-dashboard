@@ -1,17 +1,19 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
     Settings,
+    Cpu,
     Radio,
+    Shield,
     Sliders,
     Bell,
     CheckCircle2,
     RotateCcw,
+    Sparkles,
     Activity,
     Thermometer,
     Zap
 } from "lucide-react";
-import { API_BASE_URL, apiFetch } from "../config/api";
-import { useAuth } from "../auth/AuthContext";
+import { API_BASE_URL } from "../config/api";
 
 const DEFAULT_MACHINES = [
     { id: "MTR-001", name: "Motor Pump 01" },
@@ -25,11 +27,9 @@ const DEFAULT_MACHINES = [
 ];
 
 export default function SettingsPage() {
-    const { hasPermission } = useAuth();
-    const canSimulate = hasPermission("simulate_faults");
     const [selectedMachine, setSelectedMachine] = useState("MTR-001");
+    const [simMode, setSimMode] = useState("normal");
     const [simSuccess, setSimSuccess] = useState("");
-    const [simError, setSimError] = useState("");
     const [simLoading, setSimLoading] = useState(false);
 
     // Notification toggles
@@ -38,25 +38,21 @@ export default function SettingsPage() {
     const [emailAlerts, setEmailAlerts] = useState(false);
 
     const handleSimulate = async (mode) => {
-        if (!canSimulate) return;
         setSimLoading(true);
         setSimSuccess("");
-        setSimError("");
         try {
-            const res = await apiFetch(`/api/machines/${selectedMachine}/simulate-fault`, {
+            const res = await fetch(`${API_BASE_URL}/api/machines/${selectedMachine}/simulate-fault`, {
                 method: "POST",
+                headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ mode })
             });
             if (res.ok) {
+                setSimMode(mode);
                 setSimSuccess(`Simulation mode for ${selectedMachine} successfully updated to "${mode}"`);
                 setTimeout(() => setSimSuccess(""), 4000);
-            } else {
-                const err = await res.json().catch(() => ({}));
-                setSimError(err.detail || "Unable to update simulation mode.");
             }
         } catch (err) {
             console.error("Simulation mode error:", err);
-            setSimError("Network error communicating with backend.");
         } finally {
             setSimLoading(false);
         }
@@ -179,7 +175,7 @@ export default function SettingsPage() {
                             type="button"
                             className="sim-btn sim-btn-normal"
                             onClick={() => handleSimulate("normal")}
-                            disabled={simLoading || !canSimulate}
+                            disabled={simLoading}
                         >
                             ✓ Reset Normal
                         </button>
@@ -187,7 +183,7 @@ export default function SettingsPage() {
                             type="button"
                             className="sim-btn sim-btn-warn"
                             onClick={() => handleSimulate("high_temperature")}
-                            disabled={simLoading || !canSimulate}
+                            disabled={simLoading}
                         >
                             🔥 Overheat (82°C)
                         </button>
@@ -195,7 +191,7 @@ export default function SettingsPage() {
                             type="button"
                             className="sim-btn sim-btn-warn"
                             onClick={() => handleSimulate("excessive_vibration")}
-                            disabled={simLoading || !canSimulate}
+                            disabled={simLoading}
                         >
                             〰️ High Vibration (8.8 mm/s)
                         </button>
@@ -203,7 +199,7 @@ export default function SettingsPage() {
                             type="button"
                             className="sim-btn sim-btn-warn"
                             onClick={() => handleSimulate("over_current")}
-                            disabled={simLoading || !canSimulate}
+                            disabled={simLoading}
                         >
                             ⚡ Over-Current (12.6 A)
                         </button>
@@ -211,21 +207,11 @@ export default function SettingsPage() {
                             type="button"
                             className="sim-btn sim-btn-crit"
                             onClick={() => handleSimulate("multiple")}
-                            disabled={simLoading || !canSimulate}
+                            disabled={simLoading}
                         >
                             ⚠️ Multiple Overload
                         </button>
                     </div>
-                    {!canSimulate && (
-                        <p style={{ fontSize: "12px", color: "#94A3B8", marginTop: "10px" }}>
-                            Fault injection controls require Senior Maintenance Engineer or Administrator role.
-                        </p>
-                    )}
-                    {simError && (
-                        <p style={{ fontSize: "12px", color: "#EF4444", marginTop: "10px" }}>
-                            {simError}
-                        </p>
-                    )}
                 </div>
 
                 {/* 3. HARDWARE EDGE GATEWAY SPECS */}

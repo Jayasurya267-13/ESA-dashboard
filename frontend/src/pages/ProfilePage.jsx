@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import {
@@ -11,88 +11,31 @@ import {
     CheckCircle2,
     Save,
     LogOut,
-    Lock,
-    AlertCircle
+    Activity,
+    Layers,
+    Users
 } from "lucide-react";
 
-const CAPABILITY_CATALOG = [
-    { key: "view_telemetry", label: "Real-time Telemetry Polling", scope: "All 8 Monitored Assets" },
-    { key: "view_machines", label: "Machinery Fleet Access", scope: "Asset Catalog & Specs" },
-    { key: "acknowledge_alerts", label: "Diagnostic Alarm Acknowledgment", scope: "Alarm Console" },
-    { key: "view_prognostics", label: "AI Prognostics & RUL Endpoints", scope: "Predictive Inference" },
-    { key: "manage_maintenance", label: "Create & Manage Work Orders", scope: "Maintenance Module" },
-    { key: "simulate_faults", label: "Fault Injection Simulation", scope: "Demo & Testing Rig" },
-    { key: "manage_users", label: "User & Role Provisioning", scope: "Administrator Console" },
-];
-
 export default function ProfilePage() {
-    const { user, hasPermission, updateProfile, changePassword, logout } = useAuth();
+    const { user, updateProfile, logout } = useAuth();
     const navigate = useNavigate();
 
-    const [name, setName] = useState(user?.name || "");
-    const [department, setDepartment] = useState(user?.department || "");
-    const [shift, setShift] = useState(user?.shift || "Shift A (07:00 - 15:30)");
+    const [name, setName] = useState(user?.name || "Jayasurya R");
+    const [department, setDepartment] = useState(user?.department || "Mechanical Reliability");
+    const [email, setEmail] = useState(user?.email || "sit24ec101@sairamtap.edu.in");
+    const [shift, setShift] = useState("Shift A (07:00 - 15:30)");
     const [saveMsg, setSaveMsg] = useState("");
-    const [saveErr, setSaveErr] = useState("");
-    const [savingProfile, setSavingProfile] = useState(false);
 
-    // Password Change State
-    const [currentPw, setCurrentPw] = useState("");
-    const [newPw, setNewPw] = useState("");
-    const [confirmPw, setConfirmPw] = useState("");
-    const [pwMsg, setPwMsg] = useState("");
-    const [pwErr, setPwErr] = useState("");
-    const [savingPw, setSavingPw] = useState(false);
-
-    useEffect(() => {
-        if (user) {
-            setName(user.name || "");
-            setDepartment(user.department || "");
-            setShift(user.shift || "Shift A (07:00 - 15:30)");
-        }
-    }, [user]);
-
-    const handleSave = async (e) => {
+    const handleSave = (e) => {
         e.preventDefault();
-        setSaveMsg("");
-        setSaveErr("");
-        setSavingProfile(true);
-        try {
-            await updateProfile({ full_name: name, department, shift });
-            setSaveMsg("Profile details updated on server.");
-            setTimeout(() => setSaveMsg(""), 3500);
-        } catch (err) {
-            setSaveErr(err.message || "Unable to save profile changes.");
-        } finally {
-            setSavingProfile(false);
-        }
+        updateProfile({ name, department, email });
+        setSaveMsg("Profile details updated successfully!");
+        setTimeout(() => setSaveMsg(""), 3500);
     };
 
-    const handlePasswordUpdate = async (e) => {
-        e.preventDefault();
-        setPwMsg("");
-        setPwErr("");
-        if (newPw !== confirmPw) {
-            setPwErr("New passwords do not match.");
-            return;
-        }
-        setSavingPw(true);
-        try {
-            const msg = await changePassword(currentPw, newPw);
-            setPwMsg(msg);
-            setCurrentPw("");
-            setNewPw("");
-            setConfirmPw("");
-        } catch (err) {
-            setPwErr(err.message || "Failed to update password.");
-        } finally {
-            setSavingPw(false);
-        }
-    };
-
-    const handleLogout = async () => {
-        await logout();
-        navigate("/login", { replace: true });
+    const handleLogout = () => {
+        logout();
+        navigate("/login");
     };
 
     return (
@@ -105,7 +48,7 @@ export default function ProfilePage() {
                     </div>
                     <h1>Engineer Profile &amp; Credentials</h1>
                     <p>
-                        Server-verified operator credentials, assigned factory bays, active shift schedule, and enforced role permissions.
+                        Authorized operator credentials, assigned factory bays, active shift schedule, and role-based access control.
                     </p>
                 </div>
             </div>
@@ -114,20 +57,20 @@ export default function ProfilePage() {
                 {/* LEFT: IDENTITY CARD */}
                 <div className="dashboard-section profile-identity-card">
                     <div className="profile-avatar-large">
-                        {user?.avatar || "OP"}
+                        {user?.avatar || "JR"}
                     </div>
 
-                    <h2>{user?.name || "Operator"}</h2>
-                    <span className="profile-badge-pill">{user?.role}</span>
+                    <h2>{user?.name || "Jayasurya R"}</h2>
+                    <span className="profile-badge-pill">{user?.role || "Senior Maintenance Engineer"}</span>
 
                     <div className="profile-meta-list">
                         <div className="pml-item">
                             <Mail size={15} color="#00E5BF" />
-                            <span>{user?.email}</span>
+                            <span>{user?.email || "sit24ec101@sairamtap.edu.in"}</span>
                         </div>
                         <div className="pml-item">
                             <Briefcase size={15} color="#8B5CF6" />
-                            <span>{user?.department}</span>
+                            <span>{user?.department || "Mechanical Reliability"}</span>
                         </div>
                         <div className="pml-item">
                             <Clock size={15} color="#F59E0B" />
@@ -149,7 +92,7 @@ export default function ProfilePage() {
                     </button>
                 </div>
 
-                {/* RIGHT: EDIT DETAILS, PASSWORD & PERMISSIONS */}
+                {/* RIGHT: EDIT DETAILS & PERMISSIONS */}
                 <div className="profile-details-col">
                     {/* EDIT FORM */}
                     <div className="dashboard-section">
@@ -158,7 +101,7 @@ export default function ProfilePage() {
                                 <div className="section-kicker">
                                     <Shield size={13} /> ACCOUNT INFORMATION
                                 </div>
-                                <h3>Operator Profile Details</h3>
+                                <h3>Edit Operator Details</h3>
                             </div>
                         </div>
 
@@ -166,13 +109,6 @@ export default function ProfilePage() {
                             <div className="profile-success-banner">
                                 <CheckCircle2 size={16} />
                                 <span>{saveMsg}</span>
-                            </div>
-                        )}
-
-                        {saveErr && (
-                            <div className="login-error-banner" style={{ marginBottom: "14px" }}>
-                                <AlertCircle size={16} />
-                                <span>{saveErr}</span>
                             </div>
                         )}
 
@@ -184,18 +120,17 @@ export default function ProfilePage() {
                                         type="text"
                                         value={name}
                                         onChange={(e) => setName(e.target.value)}
-                                        disabled={user?.is_demo}
                                         required
                                     />
                                 </div>
 
                                 <div className="form-group">
-                                    <label>Registered Email (Admin Managed)</label>
+                                    <label>Engineering Email</label>
                                     <input
                                         type="email"
-                                        value={user?.email || ""}
-                                        disabled
-                                        style={{ opacity: 0.7, cursor: "not-allowed" }}
+                                        value={email}
+                                        onChange={(e) => setEmail(e.target.value)}
+                                        required
                                     />
                                 </div>
                             </div>
@@ -207,7 +142,6 @@ export default function ProfilePage() {
                                         type="text"
                                         value={department}
                                         onChange={(e) => setDepartment(e.target.value)}
-                                        disabled={user?.is_demo}
                                         required
                                     />
                                 </div>
@@ -217,7 +151,6 @@ export default function ProfilePage() {
                                     <select
                                         value={shift}
                                         onChange={(e) => setShift(e.target.value)}
-                                        disabled={user?.is_demo}
                                     >
                                         <option value="Shift A (07:00 - 15:30)">Shift A (07:00 - 15:30)</option>
                                         <option value="Shift B (15:00 - 23:30)">Shift B (15:00 - 23:30)</option>
@@ -226,97 +159,21 @@ export default function ProfilePage() {
                                 </div>
                             </div>
 
-                            {!user?.is_demo && (
-                                <button
-                                    type="submit"
-                                    className="login-submit-btn"
-                                    style={{ width: "auto", minWidth: "180px", alignSelf: "flex-start" }}
-                                    disabled={savingProfile}
-                                >
-                                    <Save size={15} />
-                                    <span>{savingProfile ? "Saving..." : "Save Changes"}</span>
-                                </button>
-                            )}
+                            <button type="submit" className="login-submit-btn" style={{ width: "auto", minWidth: "180px", alignSelf: "flex-start" }}>
+                                <Save size={15} />
+                                <span>Save Changes</span>
+                            </button>
                         </form>
                     </div>
 
-                    {/* CHANGE PASSWORD */}
-                    {!user?.is_demo && (
-                        <div className="dashboard-section">
-                            <div className="section-header">
-                                <div>
-                                    <div className="section-kicker">
-                                        <Lock size={13} /> CREDENTIAL SECURITY
-                                    </div>
-                                    <h3>Change Account Password</h3>
-                                </div>
-                            </div>
-
-                            {pwMsg && (
-                                <div className="profile-success-banner">
-                                    <CheckCircle2 size={16} />
-                                    <span>{pwMsg}</span>
-                                </div>
-                            )}
-
-                            {pwErr && (
-                                <div className="login-error-banner" style={{ marginBottom: "14px" }}>
-                                    <AlertCircle size={16} />
-                                    <span>{pwErr}</span>
-                                </div>
-                            )}
-
-                            <form onSubmit={handlePasswordUpdate} className="profile-form">
-                                <div className="form-group">
-                                    <label>Current Password</label>
-                                    <input
-                                        type="password"
-                                        value={currentPw}
-                                        onChange={(e) => setCurrentPw(e.target.value)}
-                                        required
-                                    />
-                                </div>
-                                <div className="form-row-2">
-                                    <div className="form-group">
-                                        <label>New Password (min 8 chars, letters + numbers)</label>
-                                        <input
-                                            type="password"
-                                            value={newPw}
-                                            onChange={(e) => setNewPw(e.target.value)}
-                                            required
-                                        />
-                                    </div>
-                                    <div className="form-group">
-                                        <label>Confirm New Password</label>
-                                        <input
-                                            type="password"
-                                            value={confirmPw}
-                                            onChange={(e) => setConfirmPw(e.target.value)}
-                                            required
-                                        />
-                                    </div>
-                                </div>
-                                <button
-                                    type="submit"
-                                    className="login-submit-btn"
-                                    style={{ width: "auto", minWidth: "200px", alignSelf: "flex-start" }}
-                                    disabled={savingPw}
-                                >
-                                    <Lock size={15} />
-                                    <span>{savingPw ? "Updating..." : "Update Password"}</span>
-                                </button>
-                            </form>
-                        </div>
-                    )}
-
-                    {/* RBAC PERMISSIONS */}
+                    {/* RBAC PERMISSIONS & RECENT ACTIONS */}
                     <div className="dashboard-section">
                         <div className="section-header">
                             <div>
                                 <div className="section-kicker">
                                     <Shield size={13} /> SECURITY &amp; AUTHORIZATION
                                 </div>
-                                <h3>Server-Enforced Role Permissions ({user?.role})</h3>
+                                <h3>Role-Based Access Control (RBAC)</h3>
                             </div>
                         </div>
 
@@ -330,24 +187,74 @@ export default function ProfilePage() {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {CAPABILITY_CATALOG.map((cap) => {
-                                        const granted = hasPermission(cap.key);
-                                        return (
-                                            <tr key={cap.key}>
-                                                <td>{cap.label}</td>
-                                                <td>{cap.scope}</td>
-                                                <td>
-                                                    {granted ? (
-                                                        <span className="rbac-granted">✓ Granted</span>
-                                                    ) : (
-                                                        <span className="rbac-admin">Restricted</span>
-                                                    )}
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
+                                    <tr>
+                                        <td>Real-time Telemetry Polling</td>
+                                        <td>All 8 Monitored Assets</td>
+                                        <td><span className="rbac-granted">✓ Granted</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td>Diagnostic Anomaly Acknowledgment</td>
+                                        <td>Alarm Console</td>
+                                        <td><span className="rbac-granted">✓ Granted</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td>Work Order Dispatch</td>
+                                        <td>Maintenance Module</td>
+                                        <td><span className="rbac-granted">✓ Granted</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td>Fault Injection Simulation</td>
+                                        <td>Academic Demo System</td>
+                                        <td><span className="rbac-granted">✓ Granted</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td>Gateway Firmware Flashing (OTA)</td>
+                                        <td>Hardware Level</td>
+                                        <td><span className="rbac-admin">Admin Only</span></td>
+                                    </tr>
                                 </tbody>
                             </table>
+                        </div>
+                    </div>
+
+                    {/* PROJECT TEAM PERSONNEL LIST */}
+                    <div className="dashboard-section">
+                        <div className="section-header">
+                            <div>
+                                <div className="section-kicker">
+                                    <Users size={13} /> PROJECT TEAM ROSTER
+                                </div>
+                                <h3>Predictive Maintenance Project Team</h3>
+                            </div>
+                        </div>
+
+                        <div className="team-members-grid">
+                            <div className="team-member-card">
+                                <div className="team-avatar-pill avatar-teal">JR</div>
+                                <div className="team-meta">
+                                    <strong>Jayasurya R</strong>
+                                    <span className="team-role-tag">Senior Maintenance Engineer</span>
+                                    <span className="team-email-tag">sit24ec101@sairamtap.edu.in</span>
+                                </div>
+                            </div>
+
+                            <div className="team-member-card">
+                                <div className="team-avatar-pill avatar-emerald">HA</div>
+                                <div className="team-meta">
+                                    <strong>Harish kumar A</strong>
+                                    <span className="team-role-tag">Plant Operations Lead</span>
+                                    <span className="team-email-tag">sit24ec105@sairamtap.edu.in</span>
+                                </div>
+                            </div>
+
+                            <div className="team-member-card">
+                                <div className="team-avatar-pill avatar-violet">UM</div>
+                                <div className="team-meta">
+                                    <strong>Umesh Madhu P</strong>
+                                    <span className="team-role-tag">Industrial Systems Architect</span>
+                                    <span className="team-email-tag">sit24ec086@sairamtap.edu.in</span>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>

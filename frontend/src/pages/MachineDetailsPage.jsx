@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams, Link, useNavigate } from "react-router-dom";
 import {
     ArrowLeft,
     Cpu,
@@ -7,11 +7,15 @@ import {
     Activity,
     Zap,
     HeartPulse,
+    Gauge,
     Layers,
     AlertTriangle,
     AlertOctagon,
     CheckCircle2,
+    Calendar,
+    Clock,
     Wrench,
+    Shield,
     Sparkles,
     Send,
     RotateCcw
@@ -19,13 +23,11 @@ import {
 
 import MetricCard from "../components/MetricCard";
 import SensorChart from "../components/SensorChart";
-import { apiFetch } from "../config/api";
-import { useAuth } from "../auth/AuthContext";
+import { API_BASE_URL } from "../config/api";
 
 export default function MachineDetailsPage() {
     const { machineId } = useParams();
-    const { hasPermission } = useAuth();
-    const canSimulate = hasPermission("simulate_faults");
+    const navigate = useNavigate();
 
     const [machine, setMachine] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -40,7 +42,7 @@ export default function MachineDetailsPage() {
 
     const fetchMachineDetail = useCallback(async () => {
         try {
-            const res = await apiFetch(`/api/machines/${machineId}`);
+            const res = await fetch(`${API_BASE_URL}/api/machines/${machineId}`);
             if (!res.ok) {
                 throw new Error(`Failed to load machine ${machineId}: ${res.status}`);
             }
@@ -65,11 +67,11 @@ export default function MachineDetailsPage() {
     }, [fetchMachineDetail]);
 
     const handleFaultSimulate = async (mode) => {
-        if (!canSimulate) return;
         setSimulating(true);
         try {
-            const res = await apiFetch(`/api/machines/${machineId}/simulate-fault`, {
+            const res = await fetch(`${API_BASE_URL}/api/machines/${machineId}/simulate-fault`, {
                 method: "POST",
+                headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ mode })
             });
             if (res.ok) {
@@ -88,8 +90,9 @@ export default function MachineDetailsPage() {
 
         setQueryLoading(true);
         try {
-            const res = await apiFetch("/api/chat", {
+            const res = await fetch(`${API_BASE_URL}/api/chat`, {
                 method: "POST",
+                headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     question: queryText,
                     machine_id: machineId
@@ -99,7 +102,7 @@ export default function MachineDetailsPage() {
                 const data = await res.json();
                 setQueryResponse(data.answer);
             }
-        } catch {
+        } catch (err) {
             setQueryResponse("Unable to obtain diagnostic response. Please ensure backend is running.");
         } finally {
             setQueryLoading(false);
@@ -542,7 +545,7 @@ export default function MachineDetailsPage() {
                             type="button"
                             className="sim-btn sim-btn-normal"
                             onClick={() => handleFaultSimulate("normal")}
-                            disabled={simulating || !canSimulate}
+                            disabled={simulating}
                         >
                             ✓ Reset to Normal
                         </button>
@@ -550,7 +553,7 @@ export default function MachineDetailsPage() {
                             type="button"
                             className="sim-btn sim-btn-warn"
                             onClick={() => handleFaultSimulate("high_temperature")}
-                            disabled={simulating || !canSimulate}
+                            disabled={simulating}
                         >
                             🔥 High Temp (82°C)
                         </button>
@@ -558,7 +561,7 @@ export default function MachineDetailsPage() {
                             type="button"
                             className="sim-btn sim-btn-warn"
                             onClick={() => handleFaultSimulate("excessive_vibration")}
-                            disabled={simulating || !canSimulate}
+                            disabled={simulating}
                         >
                             〰️ High Vibration (8.8 mm/s)
                         </button>
@@ -566,7 +569,7 @@ export default function MachineDetailsPage() {
                             type="button"
                             className="sim-btn sim-btn-warn"
                             onClick={() => handleFaultSimulate("over_current")}
-                            disabled={simulating || !canSimulate}
+                            disabled={simulating}
                         >
                             ⚡ Over-Current (12.6 A)
                         </button>
@@ -574,16 +577,11 @@ export default function MachineDetailsPage() {
                             type="button"
                             className="sim-btn sim-btn-crit"
                             onClick={() => handleFaultSimulate("multiple")}
-                            disabled={simulating || !canSimulate}
+                            disabled={simulating}
                         >
                             ⚠️ Multiple Fault Overload
                         </button>
                     </div>
-                    {!canSimulate && (
-                        <p style={{ fontSize: "12px", color: "#94A3B8", marginTop: "10px" }}>
-                            Fault injection controls require Senior Maintenance Engineer or Administrator role.
-                        </p>
-                    )}
                 </div>
 
                 {/* ASSET AI COPILOT */}

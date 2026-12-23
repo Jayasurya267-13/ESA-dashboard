@@ -20,28 +20,15 @@ frontend/dist/
 
 .env
 .env.*
-backend/.env
-backend/.env.*
-frontend/.env
-frontend/.env.*
 !.env.example
-!backend/.env.example
-!frontend/.env.example
 
 # =========================
-# Database & Local Secrets
+# Database
 # =========================
 
 database/*.db
 database/*.sqlite
 database/*.sqlite3
-backend/*.db
-backend/*.sqlite
-backend/*.sqlite3
-*.db
-*.sqlite
-*.sqlite3
-backend/.dev_secret
 
 # =========================
 # Python cache

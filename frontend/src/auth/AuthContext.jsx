@@ -1,350 +1,137 @@
-import { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
-import { AUTH_ENDPOINTS, apiFetch, registerAuthCallbacks } from "../config/api";
+import { createContext, useContext, useState, useEffect } from "react";
 
 const AuthContext = createContext(null);
 
-async function parseJsonSafe(res) {
-    try {
-        return await res.json();
-    } catch {
-        return {};
+export const DEMO_ACCOUNTS = [
+    {
+        email: "sit24ec101@sairamtap.edu.in",
+        password: "engineer123",
+        name: "Jayasurya R",
+        role: "Senior Maintenance Engineer",
+        department: "Mechanical Reliability",
+        badgeId: "ESA-ENG-402",
+        avatar: "JR"
+    },
+    {
+        email: "sit24ec105@sairamtap.edu.in",
+        password: "operator123",
+        name: "Harish kumar A",
+        role: "Plant Operations Lead",
+        department: "Production Floor A",
+        badgeId: "ESA-OPS-109",
+        avatar: "HA"
+    },
+    {
+        email: "sit24ec086@sairamtap.edu.in",
+        password: "admin123",
+        name: "Umesh Madhu P",
+        role: "Industrial Systems Architect",
+        department: "Edge AI & IoT Systems",
+        badgeId: "ESA-ADM-001",
+        avatar: "UM"
     }
-}
+];
+
+const STORAGE_KEY = "esa_auth_user";
 
 export function AuthProvider({ children }) {
-    const [user, setUser] = useState(null);
-    const [authLoading, setAuthLoading] = useState(true);
-    const [actionLoading, setActionLoading] = useState(false);
-    const [sessionExpiredMsg, setSessionExpiredMsg] = useState("");
-    const [providers, setProviders] = useState({
-        needs_setup: false,
-        google_enabled: false,
-        smtp_enabled: false,
-        dev_console_otp: false,
-        demo_enabled: false,
-        roles: [
-            "Senior Maintenance Engineer",
-            "Plant Operations Lead",
-            "Industrial Systems Architect",
-        ],
-    });
-
-    // In-memory CSRF token only — never written to localStorage or sessionStorage
-    const csrfTokenRef = useRef(null);
-
-    const handleSessionExpired = useCallback(() => {
-        csrfTokenRef.current = null;
-        setUser((prev) => {
-            if (prev) {
-                setSessionExpiredMsg("Your session has expired or been revoked. Please sign in again.");
+    const [user, setUser] = useState(() => {
+        try {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (saved) {
+                const parsed = JSON.parse(saved);
+                // Automatically migrate previously stored demo identity to project team identity
+                if (parsed.email === "engineer@esa.io" || parsed.name === "Alex Morgan") {
+                    return { ...DEMO_ACCOUNTS[0], loginTime: parsed.loginTime || new Date().toISOString() };
+                }
+                if (parsed.email === "operator@esa.io" || parsed.name === "David Chen") {
+                    return { ...DEMO_ACCOUNTS[1], loginTime: parsed.loginTime || new Date().toISOString() };
+                }
+                if (parsed.email === "admin@esa.io" || parsed.name === "Elena Rostova") {
+                    return { ...DEMO_ACCOUNTS[2], loginTime: parsed.loginTime || new Date().toISOString() };
+                }
+                return parsed;
             }
             return null;
-        });
-    }, []);
+        } catch {
+            return null;
+        }
+    });
+    const [loading, setLoading] = useState(false);
 
-    // Register CSRF & 401 handlers immediately
-    useEffect(() => {
-        registerAuthCallbacks(
-            () => csrfTokenRef.current,
-            handleSessionExpired
+    const login = async (email, password, rememberMe = true) => {
+        setLoading(true);
+        // Simulate network latency
+        await new Promise((resolve) => setTimeout(resolve, 400));
+
+        const matched = DEMO_ACCOUNTS.find(
+            (acc) =>
+                acc.email.toLowerCase() === email.trim().toLowerCase() &&
+                acc.password === password
         );
-    }, [handleSessionExpired]);
 
-    const fetchProviders = useCallback(async () => {
-        try {
-            const res = await apiFetch(AUTH_ENDPOINTS.PROVIDERS, { skipAuthRedirect: true });
-            if (res.ok) {
-                const data = await parseJsonSafe(res);
-                setProviders((prev) => ({ ...prev, ...data }));
-            }
-        } catch {
-            // Backend may be starting up or temporarily unreachable
-        }
-    }, []);
-
-    const restoreSession = useCallback(async () => {
-        setAuthLoading(true);
-        // Clean up any legacy simulated localStorage keys
-        try {
-            localStorage.removeItem("esa_auth_user");
-            sessionStorage.removeItem("esa_auth_user");
-        } catch {
-            // Ignore storage access restrictions
+        if (!matched) {
+            setLoading(false);
+            throw new Error("Invalid email or password. You may use a demo account below.");
         }
 
-        await fetchProviders();
+        const sessionUser = {
+            ...matched,
+            loginTime: new Date().toISOString()
+        };
 
-        try {
-            const res = await apiFetch(AUTH_ENDPOINTS.ME, { skipAuthRedirect: true });
-            if (res.ok) {
-                const data = await parseJsonSafe(res);
-                csrfTokenRef.current = data.csrf_token || null;
-                setUser(data.user || null);
-                setSessionExpiredMsg("");
-            } else {
-                csrfTokenRef.current = null;
-                setUser(null);
-            }
-        } catch {
-            csrfTokenRef.current = null;
-            setUser(null);
-        } finally {
-            setAuthLoading(false);
+        setUser(sessionUser);
+        if (rememberMe) {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(sessionUser));
+        } else {
+            sessionStorage.setItem(STORAGE_KEY, JSON.stringify(sessionUser));
         }
-    }, [fetchProviders]);
 
-    useEffect(() => {
-        restoreSession();
-    }, [restoreSession]);
-
-    const bootstrapAdmin = async ({ full_name, email, password, department }) => {
-        setActionLoading(true);
-        try {
-            const res = await apiFetch(AUTH_ENDPOINTS.BOOTSTRAP, {
-                method: "POST",
-                skipAuthRedirect: true,
-                body: JSON.stringify({ full_name, email, password, department }),
-            });
-            const data = await parseJsonSafe(res);
-            if (!res.ok) {
-                throw new Error(data.detail || "Initial administrator setup failed.");
-            }
-            csrfTokenRef.current = data.csrf_token || null;
-            setUser(data.user);
-            setSessionExpiredMsg("");
-            setProviders((prev) => ({ ...prev, needs_setup: false }));
-            return data.user;
-        } finally {
-            setActionLoading(false);
-        }
-    };
-
-    const login = async (email, password, rememberMe = false) => {
-        setActionLoading(true);
-        try {
-            const res = await apiFetch(AUTH_ENDPOINTS.LOGIN, {
-                method: "POST",
-                skipAuthRedirect: true,
-                body: JSON.stringify({
-                    email: email.trim(),
-                    password,
-                    remember_me: Boolean(rememberMe),
-                }),
-            });
-            const data = await parseJsonSafe(res);
-            if (!res.ok) {
-                throw new Error(data.detail || "Authentication failed. Please check your credentials.");
-            }
-            csrfTokenRef.current = data.csrf_token || null;
-            setUser(data.user);
-            setSessionExpiredMsg("");
-            return data.user;
-        } finally {
-            setActionLoading(false);
-        }
-    };
-
-    const requestLoginOtp = async (email) => {
-        setActionLoading(true);
-        try {
-            const res = await apiFetch(AUTH_ENDPOINTS.OTP_REQUEST, {
-                method: "POST",
-                skipAuthRedirect: true,
-                body: JSON.stringify({ email: email.trim() }),
-            });
-            const data = await parseJsonSafe(res);
-            if (!res.ok) {
-                throw new Error(data.detail || "Unable to request OTP verification code.");
-            }
-            return data.message;
-        } finally {
-            setActionLoading(false);
-        }
-    };
-
-    const verifyLoginOtp = async (email, otpCode, rememberMe = false) => {
-        setActionLoading(true);
-        try {
-            const res = await apiFetch(AUTH_ENDPOINTS.OTP_VERIFY, {
-                method: "POST",
-                skipAuthRedirect: true,
-                body: JSON.stringify({
-                    email: email.trim(),
-                    otp_code: otpCode.trim(),
-                    remember_me: Boolean(rememberMe),
-                }),
-            });
-            const data = await parseJsonSafe(res);
-            if (!res.ok) {
-                throw new Error(data.detail || "Invalid or expired OTP code.");
-            }
-            csrfTokenRef.current = data.csrf_token || null;
-            setUser(data.user);
-            setSessionExpiredMsg("");
-            return data.user;
-        } finally {
-            setActionLoading(false);
-        }
-    };
-
-    const requestPasswordReset = async (email) => {
-        setActionLoading(true);
-        try {
-            const res = await apiFetch(AUTH_ENDPOINTS.FORGOT_REQUEST, {
-                method: "POST",
-                skipAuthRedirect: true,
-                body: JSON.stringify({ email: email.trim() }),
-            });
-            const data = await parseJsonSafe(res);
-            if (!res.ok) {
-                throw new Error(data.detail || "Unable to initiate password recovery.");
-            }
-            return data.message;
-        } finally {
-            setActionLoading(false);
-        }
-    };
-
-    const verifyPasswordResetOtp = async (email, otpCode) => {
-        setActionLoading(true);
-        try {
-            const res = await apiFetch(AUTH_ENDPOINTS.FORGOT_VERIFY, {
-                method: "POST",
-                skipAuthRedirect: true,
-                body: JSON.stringify({ email: email.trim(), otp_code: otpCode.trim() }),
-            });
-            const data = await parseJsonSafe(res);
-            if (!res.ok) {
-                throw new Error(data.detail || "OTP verification failed.");
-            }
-            return data.reset_token;
-        } finally {
-            setActionLoading(false);
-        }
-    };
-
-    const completePasswordReset = async (email, resetToken, newPassword) => {
-        setActionLoading(true);
-        try {
-            const res = await apiFetch(AUTH_ENDPOINTS.FORGOT_RESET, {
-                method: "POST",
-                skipAuthRedirect: true,
-                body: JSON.stringify({
-                    email: email.trim(),
-                    reset_token: resetToken,
-                    new_password: newPassword,
-                }),
-            });
-            const data = await parseJsonSafe(res);
-            if (!res.ok) {
-                throw new Error(data.detail || "Password reset failed.");
-            }
-            return data.message;
-        } finally {
-            setActionLoading(false);
-        }
+        setLoading(false);
+        return sessionUser;
     };
 
     const demoLogin = async (role = "engineer") => {
-        setActionLoading(true);
-        try {
-            const res = await apiFetch(AUTH_ENDPOINTS.DEMO_LOGIN, {
-                method: "POST",
-                skipAuthRedirect: true,
-                body: JSON.stringify({ role }),
-            });
-            const data = await parseJsonSafe(res);
-            if (!res.ok) {
-                throw new Error(data.detail || "Demo access is disabled.");
-            }
-            csrfTokenRef.current = data.csrf_token || null;
-            setUser(data.user);
-            setSessionExpiredMsg("");
-            return data.user;
-        } finally {
-            setActionLoading(false);
-        }
+        setLoading(true);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        let matched = DEMO_ACCOUNTS[0];
+        if (role === "operator") matched = DEMO_ACCOUNTS[1];
+        if (role === "admin") matched = DEMO_ACCOUNTS[2];
+
+        const sessionUser = {
+            ...matched,
+            loginTime: new Date().toISOString()
+        };
+        setUser(sessionUser);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(sessionUser));
+        setLoading(false);
+        return sessionUser;
     };
 
-    const logout = async () => {
-        try {
-            await apiFetch(AUTH_ENDPOINTS.LOGOUT, {
-                method: "POST",
-                skipAuthRedirect: true,
-            });
-        } catch {
-            // Even if network fails, clear client memory state
-        } finally {
-            csrfTokenRef.current = null;
-            setUser(null);
-            setSessionExpiredMsg("");
-        }
+    const logout = () => {
+        setUser(null);
+        localStorage.removeItem(STORAGE_KEY);
+        sessionStorage.removeItem(STORAGE_KEY);
     };
 
-    const updateProfile = async ({ full_name, department, shift }) => {
-        const res = await apiFetch(AUTH_ENDPOINTS.PROFILE, {
-            method: "PUT",
-            body: JSON.stringify({ full_name, department, shift }),
+    const updateProfile = (updates) => {
+        setUser((prev) => {
+            const updated = { ...prev, ...updates };
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+            return updated;
         });
-        const data = await parseJsonSafe(res);
-        if (!res.ok) {
-            throw new Error(data.detail || "Failed to update profile.");
-        }
-        setUser(data.user);
-        return data.user;
     };
-
-    const changePassword = async (currentPassword, newPassword) => {
-        const res = await apiFetch(AUTH_ENDPOINTS.CHANGE_PASSWORD, {
-            method: "POST",
-            body: JSON.stringify({
-                current_password: currentPassword,
-                new_password: newPassword,
-            }),
-        });
-        const data = await parseJsonSafe(res);
-        if (!res.ok) {
-            throw new Error(data.detail || "Failed to change password.");
-        }
-        if (data.csrf_token) {
-            csrfTokenRef.current = data.csrf_token;
-        }
-        return data.message;
-    };
-
-    const hasPermission = useCallback(
-        (permission) => {
-            if (!user || !Array.isArray(user.permissions)) return false;
-            return user.permissions.includes(permission);
-        },
-        [user]
-    );
 
     return (
         <AuthContext.Provider
             value={{
                 user,
-                isAuthenticated: Boolean(user),
-                isAdmin: Boolean(user?.is_admin),
-                hasPermission,
-                loading: authLoading || actionLoading,
-                authLoading,
-                actionLoading,
-                providers,
-                sessionExpiredMsg,
-                clearSessionExpiredMsg: () => setSessionExpiredMsg(""),
-                refreshSession: restoreSession,
-                bootstrapAdmin,
+                isAuthenticated: !!user,
+                loading,
                 login,
-                requestLoginOtp,
-                verifyLoginOtp,
-                requestPasswordReset,
-                verifyPasswordResetOtp,
-                completePasswordReset,
                 demoLogin,
                 logout,
-                updateProfile,
-                changePassword,
+                updateProfile
             }}
         >
             {children}

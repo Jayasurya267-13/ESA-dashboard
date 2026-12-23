@@ -1,19 +1,23 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import {
+    Cpu,
     Search,
     Layers,
     Activity,
     Thermometer,
     Zap,
+    HeartPulse,
     ArrowUpRight,
     CheckCircle2,
     AlertTriangle,
     AlertOctagon,
+    Gauge,
+    Wrench,
     Clock,
     MapPin
 } from "lucide-react";
-import { apiFetch } from "../config/api";
+import { API_BASE_URL } from "../config/api";
 
 export default function MachinesPage() {
     const [machines, setMachines] = useState([]);
@@ -23,7 +27,7 @@ export default function MachinesPage() {
 
     const fetchMachines = async () => {
         try {
-            const res = await apiFetch("/api/machines");
+            const res = await fetch(`${API_BASE_URL}/api/machines`);
             if (res.ok) {
                 const data = await res.json();
                 setMachines(data);
@@ -142,15 +146,6 @@ export default function MachinesPage() {
             </div>
 
             {/* MACHINES GRID */}
-            {loading && machines.length === 0 ? (
-                <div className="dashboard-section" style={{ textAlign: "center", padding: "48px", color: "#94A3B8" }}>
-                    Loading industrial machinery fleet telemetry...
-                </div>
-            ) : filteredMachines.length === 0 ? (
-                <div className="dashboard-section" style={{ textAlign: "center", padding: "48px", color: "#94A3B8" }}>
-                    No machines match your current filter or search criteria.
-                </div>
-            ) : (
             <div className="fleet-grid">
                 {filteredMachines.map((m) => {
                     const statusClass = (m.status || "normal").toLowerCase();
@@ -242,7 +237,6 @@ export default function MachinesPage() {
                     );
                 })}
             </div>
-            )}
         </div>
     );
 }

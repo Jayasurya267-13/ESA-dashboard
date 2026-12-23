@@ -1,7 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { Bot, ArrowRight, Sparkles, Send, ArrowDown } from "lucide-react";
-
-const NEAR_BOTTOM_THRESHOLD_PX = 64;
+import { Bot, ArrowRight, Sparkles, Send } from "lucide-react";
 
 function Chatbot({
     messages,
@@ -10,44 +8,14 @@ function Chatbot({
     activeMachineId = "MTR-001"
 }) {
     const [input, setInput] = useState("");
-    const [showJumpButton, setShowJumpButton] = useState(false);
+    const messagesEndRef = useRef(null);
 
-    const messagesContainerRef = useRef(null);
-    const isInitialMountRef = useRef(true);
-    const isNearBottomRef = useRef(true);
-
-    const handleContainerScroll = () => {
-        const el = messagesContainerRef.current;
-        if (!el) return;
-        const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-        const nearBottom = distanceFromBottom <= NEAR_BOTTOM_THRESHOLD_PX;
-        isNearBottomRef.current = nearBottom;
-        setShowJumpButton(!nearBottom);
-    };
-
-    const scrollContainerToBottom = () => {
-        const el = messagesContainerRef.current;
-        if (!el) return;
-        el.scrollTop = el.scrollHeight;
-        isNearBottomRef.current = true;
-        setShowJumpButton(false);
+    const scrollToBottom = () => {
+        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     };
 
     useEffect(() => {
-        // Never scroll on initial dashboard load
-        if (isInitialMountRef.current) {
-            isInitialMountRef.current = false;
-            return;
-        }
-
-        const el = messagesContainerRef.current;
-        if (!el) return;
-
-        // Only scroll inside the chat container when the user is already near the bottom;
-        // respect manual upward scroll positions completely.
-        if (isNearBottomRef.current) {
-            el.scrollTop = el.scrollHeight;
-        }
+        scrollToBottom();
     }, [messages, isLoading]);
 
     const handleSend = (textToSend = null) => {
@@ -92,35 +60,15 @@ function Chatbot({
                         </div>
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                        {showJumpButton && (
-                            <button
-                                type="button"
-                                onClick={scrollContainerToBottom}
-                                className="chat-jump-bottom-btn"
-                                title="Scroll chat to latest message"
-                            >
-                                <ArrowDown size={13} />
-                                <span>Latest</span>
-                            </button>
-                        )}
-                        <div className="assistant-online">
-                            <span className="status-dot online"></span>
-                            Online
-                        </div>
+                    <div className="assistant-online">
+                        <span className="status-dot online"></span>
+                        Online
                     </div>
                 </div>
 
                 {/* CHAT BODY */}
                 <div className="chatbot-body">
-                    <div
-                        className="chatbot-messages"
-                        ref={messagesContainerRef}
-                        onScroll={handleContainerScroll}
-                        role="log"
-                        aria-live="polite"
-                        aria-label="Maintenance Assistant conversation"
-                    >
+                    <div className="chatbot-messages">
                         {messages.map((message, index) => (
                             <div
                                 key={index}
@@ -146,6 +94,7 @@ function Chatbot({
                                 </div>
                             </div>
                         )}
+                        <div ref={messagesEndRef} />
                     </div>
 
                     {/* QUICK QUESTIONS */}
@@ -158,7 +107,6 @@ function Chatbot({
                         {quickQuestions.map((q, index) => (
                             <button
                                 key={index}
-                                type="button"
                                 className="quick-question"
                                 onClick={() => handleSend(q)}
                                 disabled={isLoading}
@@ -178,17 +126,14 @@ function Chatbot({
                         onChange={(e) => setInput(e.target.value)}
                         onKeyDown={(e) => {
                             if (e.key === "Enter") {
-                                e.preventDefault();
                                 handleSend();
                             }
                         }}
                         placeholder={`Ask anything about ${activeMachineId} (e.g., 'Why is vibration high?')...`}
                         disabled={isLoading}
-                        aria-label="Ask Maintenance Assistant"
                     />
 
                     <button
-                        type="button"
                         onClick={() => handleSend()}
                         disabled={isLoading || !input.trim()}
                         aria-label="Send message"
