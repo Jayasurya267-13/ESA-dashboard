@@ -1,4 +1,4 @@
-import { ShieldCheck, AlertTriangle, CheckCircle, Info } from "lucide-react";
+import { ShieldCheck, AlertTriangle, Info } from "lucide-react";
 
 function FaultDetection({
     machineStatus = "Normal",

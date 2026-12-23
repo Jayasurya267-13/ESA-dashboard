@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import {
     Thermometer,
     Activity,
@@ -18,7 +18,7 @@ import {
     AlertTriangle,
     Compass
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 
 import MetricCard from "../components/MetricCard";
 import SensorChart from "../components/SensorChart";
@@ -26,7 +26,8 @@ import FaultDetection from "../components/FaultDetection";
 import AIPrediction from "../components/AIPrediction";
 import Chatbot from "../components/Chatbot";
 import SettingsSection from "../components/SettingsSection";
-import { API_BASE_URL } from "../config/api";
+import { API_BASE_URL, apiFetch } from "../config/api";
+import { useAuth } from "../auth/AuthContext";
 
 const DEFAULT_MACHINES = [
     { id: "MTR-001", name: "Motor Pump 01 (ESP32 Hardware Rig)", type: "Industrial Motor Pump", location: "Production Floor A (IoT Bench)" },
@@ -39,7 +40,13 @@ const DEFAULT_MACHINES = [
     { id: "CNC-005", name: "CNC Milling Machine 02", type: "High-Speed Gantry Mill", location: "Tooling Workshop D" }
 ];
 
-export default function DashboardPage({ onTelemetrySync }) {
+export default function DashboardPage() {
+    const outletContext = useOutletContext() || {};
+    const { handleTelemetrySync, setActiveSection } = outletContext;
+    const { hasPermission } = useAuth();
+    const [searchParams] = useSearchParams();
+    const hasResetInitialScroll = useRef(false);
+
     /* =========================================================
        MACHINE MANAGEMENT
     ========================================================= */
@@ -69,7 +76,6 @@ export default function DashboardPage({ onTelemetrySync }) {
     const [hardwareStatus, setHardwareStatus] = useState("Waiting for device");
     const [isStale, setIsStale] = useState(false);
     const [secondsSinceTelemetry, setSecondsSinceTelemetry] = useState(null);
-    const [hardwareMessage, setHardwareMessage] = useState("");
     const [dataSource, setDataSource] = useState("simulated");
     const [simulationMode, setSimulationMode] = useState("normal");
 
@@ -115,11 +121,54 @@ export default function DashboardPage({ onTelemetrySync }) {
     ]);
 
     /* =========================================================
+       SECTION NAVIGATION & TOP SCROLL DISCIPLINE
+    ========================================================= */
+    useEffect(() => {
+        const targetSection = searchParams.get("section");
+        if (targetSection) {
+            if (setActiveSection) setActiveSection(targetSection);
+            requestAnimationFrame(() => {
+                const el = document.getElementById(targetSection);
+                if (el) {
+                    el.scrollIntoView({ behavior: "smooth", block: "start" });
+                }
+            });
+            hasResetInitialScroll.current = true;
+        } else if (!hasResetInitialScroll.current) {
+            window.scrollTo({ top: 0, behavior: "instant" });
+            if (setActiveSection) setActiveSection("dashboard");
+            hasResetInitialScroll.current = true;
+        }
+    }, [searchParams, setActiveSection]);
+
+    // Track visible dashboard section for Sidebar active state
+    useEffect(() => {
+        const sectionIds = ["dashboard", "sensors", "faults", "predictions", "assistant"];
+        const elements = sectionIds.map((id) => document.getElementById(id)).filter(Boolean);
+        if (!elements.length || typeof IntersectionObserver === "undefined") return;
+
+        const observer = new IntersectionObserver(
+            (entries) => {
+                const visible = entries
+                    .filter((entry) => entry.isIntersecting)
+                    .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
+                if (visible.length > 0 && setActiveSection) {
+                    setActiveSection(visible[0].target.id);
+                }
+            },
+            { rootMargin: "-20% 0px -55% 0px", threshold: [0.1, 0.35] }
+        );
+
+        elements.forEach((el) => observer.observe(el));
+        return () => observer.disconnect();
+    }, [setActiveSection]);
+
+    /* =========================================================
        FETCH TELEMETRY CYCLE (2000ms Interval)
     ========================================================= */
     const fetchTelemetry = useCallback(async () => {
         try {
-            const res = await fetch(`${API_BASE_URL}/api/sensor-data?machine_id=${selectedMachine}`);
+            const res = await apiFetch(`/api/sensor-data?machine_id=${selectedMachine}`);
             if (!res.ok) {
                 throw new Error(`HTTP error ${res.status}`);
             }
@@ -156,11 +205,10 @@ export default function DashboardPage({ onTelemetrySync }) {
             setHardwareStatus(data.hardware_connection_status || "Waiting for device");
             setIsStale(Boolean(data.is_stale));
             setSecondsSinceTelemetry(data.seconds_since_telemetry);
-            setHardwareMessage(data.hardware_message || "");
             setCncMetrics(data.cnc_metrics || null);
 
-            if (onTelemetrySync) {
-                onTelemetrySync({
+            if (handleTelemetrySync) {
+                handleTelemetrySync({
                     machineId: selectedMachine,
                     machineName: data.name,
                     status: data.status,
@@ -195,32 +243,42 @@ export default function DashboardPage({ onTelemetrySync }) {
         } catch (error) {
             console.error("Telemetry fetch error:", error);
             setConnectionStatus("Disconnected");
-            if (onTelemetrySync) {
-                onTelemetrySync({
+            if (handleTelemetrySync) {
+                handleTelemetrySync({
                     machineId: selectedMachine,
                     connectionStatus: "Disconnected"
                 });
             }
         }
-    }, [selectedMachine, onTelemetrySync]);
+    }, [selectedMachine, handleTelemetrySync]);
 
-    // Initial machine roster load
+    // Initial machine roster & active alert count load
     useEffect(() => {
-        const fetchMachines = async () => {
+        const fetchInitialMetadata = async () => {
             try {
-                const res = await fetch(`${API_BASE_URL}/api/machines`);
-                if (res.ok) {
-                    const list = await res.json();
+                const [machinesRes, alertsRes] = await Promise.all([
+                    apiFetch("/api/machines"),
+                    apiFetch("/api/alerts")
+                ]);
+                if (machinesRes.ok) {
+                    const list = await machinesRes.json();
                     if (Array.isArray(list) && list.length > 0) {
                         setMachines(list);
                     }
                 }
-            } catch (err) {
+                if (alertsRes.ok && handleTelemetrySync) {
+                    const alertsList = await alertsRes.json();
+                    if (Array.isArray(alertsList)) {
+                        const activeAlerts = alertsList.filter((a) => a.status?.toLowerCase() === "active").length;
+                        handleTelemetrySync({ alertCount: activeAlerts });
+                    }
+                }
+            } catch {
                 // Keep default machine roster if offline
             }
         };
-        fetchMachines();
-    }, []);
+        fetchInitialMetadata();
+    }, [handleTelemetrySync]);
 
     // Active polling interval (2000ms matching ESP32 transmit interval)
     useEffect(() => {
@@ -243,9 +301,8 @@ export default function DashboardPage({ onTelemetrySync }) {
         setIsChatLoading(true);
 
         try {
-            const res = await fetch(`${API_BASE_URL}/api/chat`, {
+            const res = await apiFetch("/api/chat", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     question: queryText,
                     machine_id: selectedMachine
@@ -253,7 +310,8 @@ export default function DashboardPage({ onTelemetrySync }) {
             });
 
             if (!res.ok) {
-                throw new Error(`Chat API error: ${res.status}`);
+                const errData = await res.json().catch(() => ({}));
+                throw new Error(errData.detail || `Chat API error: ${res.status}`);
             }
 
             const data = await res.json();
@@ -268,7 +326,7 @@ export default function DashboardPage({ onTelemetrySync }) {
                 ...prev,
                 {
                     sender: "bot",
-                    text: `⚠️ Unable to connect to the AI diagnostic backend at ${API_BASE_URL}. Please verify that the FastAPI backend server is running.`
+                    text: `⚠️ Unable to reach the AI diagnostic backend at ${API_BASE_URL}. (${err.message})`
                 }
             ]);
         } finally {
@@ -280,20 +338,16 @@ export default function DashboardPage({ onTelemetrySync }) {
        SIMULATION / DEMO FAULT TOGGLE
     ========================================================= */
     const handleFaultSimulate = async (mode) => {
-        try {
-            const res = await fetch(`${API_BASE_URL}/api/machines/${selectedMachine}/simulate-fault`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ mode })
-            });
-            if (res.ok) {
-                setSimulationMode(mode);
-                await fetchTelemetry();
-            }
-        } catch (err) {
-            console.error("Simulation mode toggle failed:", err);
-            throw err;
+        const res = await apiFetch(`/api/machines/${selectedMachine}/simulate-fault`, {
+            method: "POST",
+            body: JSON.stringify({ mode })
+        });
+        if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.detail || "Simulation authorization denied.");
         }
+        setSimulationMode(mode);
+        await fetchTelemetry();
     };
 
     /* =========================================================
@@ -835,6 +889,7 @@ export default function DashboardPage({ onTelemetrySync }) {
                 activeMachineId={selectedMachine}
                 onFaultSimulate={handleFaultSimulate}
                 currentSimulationMode={simulationMode}
+                canSimulate={hasPermission("simulate_faults")}
             />
         </div>
     );

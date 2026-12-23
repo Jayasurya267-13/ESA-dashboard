@@ -4,19 +4,15 @@ import {
     Bell,
     AlertTriangle,
     AlertOctagon,
-    CheckCircle2,
     Search,
-    Filter,
-    ArrowUpRight,
-    Clock,
-    Layers,
-    Activity,
-    Thermometer,
-    Zap
+    Clock
 } from "lucide-react";
-import { API_BASE_URL } from "../config/api";
+import { apiFetch } from "../config/api";
+import { useAuth } from "../auth/AuthContext";
 
 export default function AlertsPage() {
+    const { hasPermission } = useAuth();
+    const canAcknowledge = hasPermission("acknowledge_alerts");
     const [alerts, setAlerts] = useState([]);
     const [loading, setLoading] = useState(true);
     const [filterSeverity, setFilterSeverity] = useState("all");
@@ -24,7 +20,7 @@ export default function AlertsPage() {
 
     const fetchAlerts = async () => {
         try {
-            const res = await fetch(`${API_BASE_URL}/api/alerts`);
+            const res = await apiFetch("/api/alerts");
             if (res.ok) {
                 const data = await res.json();
                 setAlerts(data);
@@ -64,10 +60,18 @@ export default function AlertsPage() {
     const warningCount = alerts.filter((a) => a.severity?.toLowerCase() === "warning").length;
     const activeCount = alerts.filter((a) => a.status?.toLowerCase() === "active").length;
 
-    const handleAcknowledge = (id) => {
-        setAlerts((prev) =>
-            prev.map((a) => (a.id === id ? { ...a, status: "Resolved" } : a))
-        );
+    const handleAcknowledge = async (id) => {
+        if (!canAcknowledge) return;
+        try {
+            const res = await apiFetch(`/api/alerts/${id}/acknowledge`, { method: "POST" });
+            if (res.ok) {
+                setAlerts((prev) =>
+                    prev.map((a) => (a.id === id ? { ...a, status: "Resolved" } : a))
+                );
+            }
+        } catch (err) {
+            console.error("Failed to acknowledge alert:", err);
+        }
     };
 
     return (
@@ -169,7 +173,13 @@ export default function AlertsPage() {
                             </tr>
                         </thead>
                         <tbody>
-                            {filteredAlerts.length === 0 ? (
+                            {loading && alerts.length === 0 ? (
+                                <tr>
+                                    <td colSpan="9" style={{ textAlign: "center", padding: "40px", color: "#94A3B8" }}>
+                                        Loading active alarms...
+                                    </td>
+                                </tr>
+                            ) : filteredAlerts.length === 0 ? (
                                 <tr>
                                     <td colSpan="9" style={{ textAlign: "center", padding: "40px", color: "#94A3B8" }}>
                                         No alerts matching current filter criteria.

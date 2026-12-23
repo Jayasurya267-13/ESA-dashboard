@@ -5,16 +5,26 @@ fault diagnostics, multi-machine tracking, and conversational maintenance assist
 Supports physical ESP32 DevKit V1 Edge IoT telemetry ingestion.
 """
 
-import os
 import logging
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Optional, Dict, Any, List
 from pydantic import BaseModel, Field
 
-from fastapi import FastAPI, Query, HTTPException, Path
+from fastapi import Depends, FastAPI, Query, HTTPException, Path
 from fastapi.middleware.cors import CORSMiddleware
 
+from api.auth_routes import router as auth_router
+from config.settings import settings
 from config.thresholds import SENSOR_THRESHOLDS, HARDWARE_DEMO_THRESHOLDS, HEALTH_THRESHOLDS, get_sensor_severity
+from db.database import SessionLocal, init_db
+from services.auth_service import (
+    cleanup_expired_records,
+    ensure_bootstrap_admin,
+    require_permission,
+    require_user,
+    verify_esp32_device,
+)
 from services.machine_manager import manager
 from services.health_calculation import calculate_machine_health
 from services.fault_detection import detect_fault
@@ -27,33 +37,38 @@ logging.basicConfig(
 )
 logger = logging.getLogger("esa_backend")
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    with SessionLocal() as db:
+        ensure_bootstrap_admin(db)
+        cleanup_expired_records(db)
+    yield
+
+
 # Initialize FastAPI App
 app = FastAPI(
     title="ESA Predictive Maintenance API",
     description="Edge AI Based Predictive Maintenance Monitoring Platform with Physical ESP32 Hardware Integration",
-    version="2.1.0"
+    version="2.2.0",
+    lifespan=lifespan,
 )
 
-# CORS Middleware configuration - strict whitelist without wildcard credentials
-allowed_origins_env = os.getenv("ALLOWED_ORIGINS")
-if allowed_origins_env:
-    cors_origins = [o.strip() for o in allowed_origins_env.split(",") if o.strip()]
-else:
-    cors_origins = [
-        "https://jayasurya267-13.github.io",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ]
+# Initialize schema immediately so direct imports/TestClient without lifespan also have tables ready
+init_db()
 
+# CORS Middleware configuration - strict explicit whitelist (never '*' with credentials=True)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=cors_origins,
+    allow_origins=settings.ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-CSRF-Token", "X-Device-Key", "Authorization"],
 )
+
+# Mount Authentication & Admin RBAC Router
+app.include_router(auth_router)
 
 
 # =========================================================
@@ -113,7 +128,7 @@ def root():
     }
 
 
-@app.get("/api/thresholds")
+@app.get("/api/thresholds", dependencies=[Depends(require_user)])
 def get_thresholds():
     """Retrieve centralized sensor thresholds and health status criteria."""
     return {
@@ -123,13 +138,13 @@ def get_thresholds():
     }
 
 
-@app.get("/api/machines")
+@app.get("/api/machines", dependencies=[Depends(require_permission("view_machines"))])
 def get_machines():
     """Retrieve list of all monitored machines."""
     return manager.list_machines()
 
 
-@app.get("/api/machines/{machine_id}")
+@app.get("/api/machines/{machine_id}", dependencies=[Depends(require_permission("view_machines"))])
 def get_machine_detail(machine_id: str):
     """Retrieve details and live telemetry for a specific machine."""
     machine = manager.get_machine(machine_id)
@@ -137,7 +152,7 @@ def get_machine_detail(machine_id: str):
     return machine.get_full_status()
 
 
-@app.get("/api/alerts")
+@app.get("/api/alerts", dependencies=[Depends(require_permission("view_alerts"))])
 def get_alerts(machine_id: Optional[str] = None, severity: Optional[str] = None):
     """Retrieve active and historical predictive maintenance alerts across the fleet."""
     alerts = manager.get_fleet_alerts()
@@ -148,7 +163,13 @@ def get_alerts(machine_id: Optional[str] = None, severity: Optional[str] = None)
     return alerts
 
 
-@app.get("/api/maintenance")
+@app.post("/api/alerts/{alert_id}/acknowledge", dependencies=[Depends(require_permission("acknowledge_alerts"))])
+def acknowledge_alert(alert_id: str):
+    """Acknowledge and mark an active alert as resolved."""
+    return manager.acknowledge_alert(alert_id)
+
+
+@app.get("/api/maintenance", dependencies=[Depends(require_permission("view_maintenance"))])
 def get_maintenance_records(machine_id: Optional[str] = None):
     """Retrieve scheduled and historical maintenance logs."""
     records = manager.get_maintenance_records()
@@ -157,7 +178,7 @@ def get_maintenance_records(machine_id: Optional[str] = None):
     return records
 
 
-@app.post("/api/maintenance")
+@app.post("/api/maintenance", dependencies=[Depends(require_permission("manage_maintenance"))])
 def create_maintenance_record(record: MaintenanceRecordInput):
     """Create a new maintenance or inspection work order."""
     created = manager.add_maintenance_record(record.model_dump())
@@ -165,7 +186,7 @@ def create_maintenance_record(record: MaintenanceRecordInput):
     return created
 
 
-@app.get("/api/sensor-data")
+@app.get("/api/sensor-data", dependencies=[Depends(require_permission("view_telemetry"))])
 def get_sensor_data(machine_id: Optional[str] = Query("MTR-001")):
     """
     Get live sensor telemetry, health, and fault diagnostics for the active machine.
@@ -180,7 +201,7 @@ def get_sensor_data(machine_id: Optional[str] = Query("MTR-001")):
         raise HTTPException(status_code=500, detail="Failed to retrieve sensor data")
 
 
-@app.get("/api/sensor-data/{machine_id}")
+@app.get("/api/sensor-data/{machine_id}", dependencies=[Depends(require_permission("view_telemetry"))])
 def get_sensor_data_by_id(machine_id: str = Path(..., description="Machine ID")):
     """
     Path-parameter variant for retrieving live sensor telemetry.
@@ -194,7 +215,7 @@ def get_sensor_data_by_id(machine_id: str = Path(..., description="Machine ID"))
         raise HTTPException(status_code=500, detail="Failed to retrieve sensor data")
 
 
-@app.post("/api/telemetry")
+@app.post("/api/telemetry", dependencies=[Depends(verify_esp32_device)])
 def ingest_hardware_telemetry(payload: TelemetryInput):
     """
     Ingest real hardware telemetry from ESP32 DevKit V1 (DHT11, ADXL345, SW-420, ACS712, A3144 Hall).
@@ -231,7 +252,7 @@ def ingest_hardware_telemetry(payload: TelemetryInput):
         raise HTTPException(status_code=400, detail=f"Failed to ingest telemetry: {str(e)}")
 
 
-@app.get("/api/ai-prediction")
+@app.get("/api/ai-prediction", dependencies=[Depends(require_permission("view_prognostics"))])
 def get_ai_prediction(machine_id: Optional[str] = Query("MTR-001")):
     """
     Get AI-based health prediction, risk assessment, and RUL for the current machine telemetry.
@@ -269,7 +290,7 @@ def get_ai_prediction(machine_id: Optional[str] = Query("MTR-001")):
         raise HTTPException(status_code=500, detail="Failed to generate AI prediction")
 
 
-@app.post("/api/chat")
+@app.post("/api/chat", dependencies=[Depends(require_permission("use_copilot"))])
 def maintenance_chat(request: ChatRequest):
     """
     AI Maintenance Assistant chatbot.
@@ -557,7 +578,7 @@ def maintenance_chat(request: ChatRequest):
         }
 
 
-@app.post("/api/machines/{machine_id}/simulate-fault")
+@app.post("/api/machines/{machine_id}/simulate-fault", dependencies=[Depends(require_permission("simulate_faults"))])
 def set_simulation_fault(machine_id: str, request: FaultSimulationRequest):
     """
     Toggle fault injection simulation for academic demonstration and system testing.

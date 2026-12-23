@@ -8,12 +8,11 @@ import {
     CheckCircle2,
     Clock,
     Search,
-    Layers,
-    Cpu,
     X,
     FileText
 } from "lucide-react";
-import { API_BASE_URL } from "../config/api";
+import { apiFetch } from "../config/api";
+import { useAuth } from "../auth/AuthContext";
 
 const DEFAULT_MACHINES = [
     { id: "MTR-001", name: "Motor Pump 01" },
@@ -27,10 +26,13 @@ const DEFAULT_MACHINES = [
 ];
 
 export default function MaintenancePage() {
+    const { hasPermission } = useAuth();
+    const canManageMaintenance = hasPermission("manage_maintenance");
     const [records, setRecords] = useState([]);
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState("");
     const [showModal, setShowModal] = useState(false);
+    const [errorMsg, setErrorMsg] = useState("");
 
     // Form state for creating new maintenance record
     const [formMachine, setFormMachine] = useState("CNC-001");
@@ -43,7 +45,7 @@ export default function MaintenancePage() {
 
     const fetchRecords = async () => {
         try {
-            const res = await fetch(`${API_BASE_URL}/api/maintenance`);
+            const res = await apiFetch("/api/maintenance");
             if (res.ok) {
                 const data = await res.json();
                 setRecords(data);
@@ -61,11 +63,12 @@ export default function MaintenancePage() {
 
     const handleCreateRecord = async (e) => {
         e.preventDefault();
+        if (!canManageMaintenance) return;
         setSubmitting(true);
+        setErrorMsg("");
         try {
-            const res = await fetch(`${API_BASE_URL}/api/maintenance`, {
+            const res = await apiFetch("/api/maintenance", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     machine_id: formMachine,
                     type: formType,
@@ -80,9 +83,13 @@ export default function MaintenancePage() {
                 setShowModal(false);
                 setFormDesc("");
                 await fetchRecords();
+            } else {
+                const err = await res.json().catch(() => ({}));
+                setErrorMsg(err.detail || "Unable to create work order.");
             }
         } catch (err) {
             console.error("Failed to submit maintenance order:", err);
+            setErrorMsg("Network error submitting maintenance order.");
         } finally {
             setSubmitting(false);
         }
@@ -114,15 +121,23 @@ export default function MaintenancePage() {
                     </p>
                 </div>
 
-                <button
-                    type="button"
-                    className="create-order-btn"
-                    onClick={() => setShowModal(true)}
-                >
-                    <Plus size={16} />
-                    <span>Create Work Order</span>
-                </button>
+                {canManageMaintenance && (
+                    <button
+                        type="button"
+                        className="create-order-btn"
+                        onClick={() => setShowModal(true)}
+                    >
+                        <Plus size={16} />
+                        <span>Create Work Order</span>
+                    </button>
+                )}
             </div>
+
+            {errorMsg && (
+                <div className="login-error-banner" style={{ marginBottom: "16px" }}>
+                    <span>{errorMsg}</span>
+                </div>
+            )}
 
             {/* KPI STATS CARDS */}
             <div className="maintenance-kpis-grid">
@@ -197,7 +212,13 @@ export default function MaintenancePage() {
                             </tr>
                         </thead>
                         <tbody>
-                            {filteredRecords.length === 0 ? (
+                            {loading && records.length === 0 ? (
+                                <tr>
+                                    <td colSpan="8" style={{ textAlign: "center", padding: "40px", color: "#94A3B8" }}>
+                                        Loading maintenance records...
+                                    </td>
+                                </tr>
+                            ) : filteredRecords.length === 0 ? (
                                 <tr>
                                     <td colSpan="8" style={{ textAlign: "center", padding: "40px", color: "#94A3B8" }}>
                                         No maintenance work orders found matching search criteria.

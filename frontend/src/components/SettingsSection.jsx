@@ -5,20 +5,24 @@ import { API_BASE_URL } from "../config/api";
 function SettingsSection({
     activeMachineId,
     onFaultSimulate,
-    currentSimulationMode = "normal"
+    currentSimulationMode = "normal",
+    canSimulate = true
 }) {
     const [simLoading, setSimLoading] = useState(false);
     const [statusMsg, setStatusMsg] = useState("");
+    const [errorMsg, setErrorMsg] = useState("");
 
     const handleFaultSelect = async (mode) => {
+        if (!canSimulate) return;
         setSimLoading(true);
         setStatusMsg("");
+        setErrorMsg("");
         try {
             await onFaultSimulate(mode);
             setStatusMsg(`Simulated mode active: ${mode.replace(/_/g, " ")}`);
             setTimeout(() => setStatusMsg(""), 4000);
-        } catch (e) {
-            setStatusMsg("Error updating simulation mode");
+        } catch (err) {
+            setErrorMsg(err.message || "Error updating simulation mode");
         } finally {
             setSimLoading(false);
         }
@@ -100,8 +104,9 @@ function SettingsSection({
                         ].map((btn) => (
                             <button
                                 key={btn.mode}
+                                type="button"
                                 onClick={() => handleFaultSelect(btn.mode)}
-                                disabled={simLoading}
+                                disabled={simLoading || !canSimulate}
                                 style={{
                                     background: currentSimulationMode === btn.mode ? "rgba(0, 229, 191, 0.16)" : "#16222E",
                                     color: currentSimulationMode === btn.mode ? "#00E5BF" : "#E2E8F0",
@@ -110,7 +115,8 @@ function SettingsSection({
                                     padding: "8px 12px",
                                     fontSize: "12px",
                                     fontWeight: "600",
-                                    cursor: "pointer",
+                                    cursor: canSimulate ? "pointer" : "not-allowed",
+                                    opacity: canSimulate ? 1 : 0.55,
                                     textAlign: "left",
                                     transition: "all 0.15s ease"
                                 }}
@@ -120,9 +126,21 @@ function SettingsSection({
                         ))}
                     </div>
 
+                    {!canSimulate && (
+                        <div style={{ marginTop: "10px", fontSize: "11.5px", color: "#94A3B8" }}>
+                            Fault injection controls require Senior Maintenance Engineer or Administrator role.
+                        </div>
+                    )}
+
                     {statusMsg && (
                         <div style={{ marginTop: "12px", fontSize: "12px", color: "#00E5BF", display: "flex", alignItems: "center", gap: "6px" }}>
                             <Check size={14} /> {statusMsg}
+                        </div>
+                    )}
+
+                    {errorMsg && (
+                        <div style={{ marginTop: "12px", fontSize: "12px", color: "#EF4444" }}>
+                            {errorMsg}
                         </div>
                     )}
                 </div>
