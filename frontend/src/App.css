@@ -4029,7 +4029,12 @@ select:focus-visible {
     }
 
     .header-machine-badge,
-    .header-edge-pill {
+    .header-edge-pill,
+    .user-text-meta {
         display: none;
     }
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
 }
