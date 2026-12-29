@@ -6,18 +6,18 @@ Supports physical ESP32 DevKit V1 Edge IoT telemetry ingestion.
 """
 
 import os
+import hmac
 import logging
 from datetime import datetime
-from typing import Optional, Dict, Any, List
+from typing import Optional
 from pydantic import BaseModel, Field
 
-from fastapi import FastAPI, Query, HTTPException, Path
+from fastapi import Depends, FastAPI, Query, HTTPException, Path, Request, Header, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from config.thresholds import SENSOR_THRESHOLDS, HARDWARE_DEMO_THRESHOLDS, HEALTH_THRESHOLDS, get_sensor_severity
 from services.machine_manager import manager
-from services.health_calculation import calculate_machine_health
-from services.fault_detection import detect_fault
+from services.rate_limiter import rate_limiter
 from prediction import predict_machine_health
 
 # Configure Logging
@@ -27,17 +27,97 @@ logging.basicConfig(
 )
 logger = logging.getLogger("esa_backend")
 
+APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
+ESP32_DEVICE_KEY = os.getenv("ESP32_DEVICE_KEY", "").strip()
+CONTROL_API_KEY = os.getenv("CONTROL_API_KEY", "").strip()
+PUBLIC_READ_ONLY = os.getenv("PUBLIC_READ_ONLY", "false").strip().lower() in ("1", "true", "yes")
+
+VALID_SIMULATION_MODES = {
+    "normal",
+    "high_temperature",
+    "elevated_temperature",
+    "excessive_vibration",
+    "elevated_vibration",
+    "over_current",
+    "elevated_current",
+    "multiple",
+}
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def rate_limit_guard(bucket: str, max_requests: int, window_seconds: int):
+    def _check(request: Request):
+        ip = _client_ip(request)
+        allowed, retry_after = rate_limiter.check_and_record(bucket, ip, max_requests, window_seconds)
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Rate limit exceeded. Please wait {retry_after}s before retrying.",
+            )
+    return _check
+
+
+def verify_esp32_device(
+    x_device_key: Optional[str] = Header(default=None, alias="X-Device-Key"),
+    authorization: Optional[str] = Header(default=None),
+) -> None:
+    """
+    Independent device credential check for ESP32 / edge gateway telemetry uploads.
+    Active whenever ESP32_DEVICE_KEY is configured in environment variables.
+    """
+    if not ESP32_DEVICE_KEY:
+        return
+    token = x_device_key
+    if not token and authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    if not token or not hmac.compare_digest(token, ESP32_DEVICE_KEY):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing ESP32 device credential.",
+        )
+
+
+def verify_write_control(
+    x_control_key: Optional[str] = Header(default=None, alias="X-Control-Key"),
+) -> None:
+    """
+    Optional deployment guard for sensitive write operations (fault simulation / maintenance creation).
+    When PUBLIC_READ_ONLY=true or CONTROL_API_KEY is set, requires matching X-Control-Key header.
+    """
+    if CONTROL_API_KEY:
+        if not x_control_key or not hmac.compare_digest(x_control_key, CONTROL_API_KEY):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Write operation requires valid X-Control-Key header in this deployment.",
+            )
+    elif PUBLIC_READ_ONLY:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Server is configured in public read-only showcase mode.",
+        )
+
+
 # Initialize FastAPI App
 app = FastAPI(
     title="ESA Predictive Maintenance API",
     description="Edge AI Based Predictive Maintenance Monitoring Platform with Physical ESP32 Hardware Integration",
-    version="2.1.0"
+    version="2.2.0"
 )
 
-# CORS Middleware configuration - strict whitelist without wildcard credentials
+# CORS Middleware configuration - strict explicit whitelist (never '*')
 allowed_origins_env = os.getenv("ALLOWED_ORIGINS")
 if allowed_origins_env:
-    cors_origins = [o.strip() for o in allowed_origins_env.split(",") if o.strip()]
+    cors_origins = [
+        o.strip().rstrip("/")
+        for o in allowed_origins_env.split(",")
+        if o.strip() and o.strip() != "*"
+    ]
 else:
     cors_origins = [
         "https://jayasurya267-13.github.io",
@@ -50,9 +130,9 @@ else:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Device-Key", "X-Control-Key", "Authorization"],
 )
 
 
@@ -61,41 +141,42 @@ app.add_middleware(
 # =========================================================
 
 class ChatRequest(BaseModel):
-    question: str
-    machine_id: Optional[str] = "MTR-001"
+    question: str = Field(..., min_length=1, max_length=500)
+    machine_id: Optional[str] = Field(default="MTR-001", max_length=32)
 
 
 class TelemetryInput(BaseModel):
-    machine_id: str = Field(default="MTR-001", description="Identifier of the monitored machine")
-    temperature: Optional[float] = Field(None, description="Temperature in °C from DHT11")
-    humidity: Optional[float] = Field(None, description="Relative humidity in % from DHT11")
-    current: Optional[float] = Field(None, description="Current in A from ACS712 20A")
-    rpm: Optional[float] = Field(None, description="Motor RPM from A3144 Hall Effect sensor")
+    machine_id: str = Field(default="MTR-001", max_length=32, description="Identifier of the monitored machine")
+    temperature: Optional[float] = Field(None, ge=-50.0, le=300.0, description="Temperature in °C from DHT11")
+    humidity: Optional[float] = Field(None, ge=0.0, le=100.0, description="Relative humidity in % from DHT11")
+    current: Optional[float] = Field(None, ge=0.0, le=200.0, description="Current in A from ACS712 20A")
+    rpm: Optional[float] = Field(None, ge=0.0, le=30000.0, description="Motor RPM from A3144 Hall Effect sensor")
     accel_x: Optional[float] = Field(None, description="Acceleration X in m/s² from ADXL345")
     accel_y: Optional[float] = Field(None, description="Acceleration Y in m/s² from ADXL345")
     accel_z: Optional[float] = Field(None, description="Acceleration Z in m/s² from ADXL345")
     accel_magnitude: Optional[float] = Field(None, description="Total acceleration vector magnitude in m/s²")
-    vibration: Optional[float] = Field(None, description="Vibration deviation / RMS in m/s²")
-    vibration_digital: Optional[int] = Field(None, description="SW-420 digital shock signal: 0=Normal, 1=Impact")
-    machine_status: Optional[str] = Field(None, description="Status string computed by ESP32 edge node")
-    device_timestamp: Optional[int] = Field(None, description="Uptime or timestamp from ESP32 in ms")
+    vibration: Optional[float] = Field(None, ge=0.0, le=200.0, description="Vibration deviation / RMS in m/s²")
+    vibration_digital: Optional[int] = Field(None, ge=0, le=1, description="SW-420 digital shock signal: 0=Normal, 1=Impact")
+    machine_status: Optional[str] = Field(None, max_length=64, description="Status string computed by ESP32 edge node")
+    device_timestamp: Optional[int] = Field(None, ge=0, description="Uptime or timestamp from ESP32 in ms")
 
 
 class FaultSimulationRequest(BaseModel):
     mode: str = Field(
         ...,
+        max_length=40,
         description="Simulation mode: normal, high_temperature, elevated_temperature, excessive_vibration, elevated_vibration, over_current, elevated_current, multiple"
     )
 
 
 class MaintenanceRecordInput(BaseModel):
-    machine_id: str
-    type: str = "Inspection & Servicing"
-    description: str = "Standard preventative maintenance inspection."
-    technician: str = "Jayasurya R (Lead)"
-    date: Optional[str] = None
-    next_due: Optional[str] = None
-    status: Optional[str] = "Scheduled"
+    machine_id: str = Field(..., max_length=32)
+    type: str = Field(default="Inspection & Servicing", max_length=80)
+    description: str = Field(default="Standard preventative maintenance inspection.", max_length=400)
+    technician: str = Field(default="Jayasurya R (Lead)", max_length=80)
+    date: Optional[str] = Field(default=None, max_length=32)
+    next_due: Optional[str] = Field(default=None, max_length=32)
+    status: Optional[str] = Field(default="Scheduled", max_length=32)
 
 
 # =========================================================
@@ -148,6 +229,12 @@ def get_alerts(machine_id: Optional[str] = None, severity: Optional[str] = None)
     return alerts
 
 
+@app.post("/api/alerts/{alert_id}/acknowledge", dependencies=[Depends(verify_write_control), Depends(rate_limit_guard("alerts_ack", 30, 60))])
+def acknowledge_alert(alert_id: str):
+    """Acknowledge and mark an active alert as resolved."""
+    return manager.acknowledge_alert(alert_id)
+
+
 @app.get("/api/maintenance")
 def get_maintenance_records(machine_id: Optional[str] = None):
     """Retrieve scheduled and historical maintenance logs."""
@@ -157,7 +244,7 @@ def get_maintenance_records(machine_id: Optional[str] = None):
     return records
 
 
-@app.post("/api/maintenance")
+@app.post("/api/maintenance", dependencies=[Depends(verify_write_control), Depends(rate_limit_guard("maintenance_write", 20, 60))])
 def create_maintenance_record(record: MaintenanceRecordInput):
     """Create a new maintenance or inspection work order."""
     created = manager.add_maintenance_record(record.model_dump())
@@ -194,7 +281,7 @@ def get_sensor_data_by_id(machine_id: str = Path(..., description="Machine ID"))
         raise HTTPException(status_code=500, detail="Failed to retrieve sensor data")
 
 
-@app.post("/api/telemetry")
+@app.post("/api/telemetry", dependencies=[Depends(verify_esp32_device), Depends(rate_limit_guard("telemetry_ingest", 120, 60))])
 def ingest_hardware_telemetry(payload: TelemetryInput):
     """
     Ingest real hardware telemetry from ESP32 DevKit V1 (DHT11, ADXL345, SW-420, ACS712, A3144 Hall).
@@ -269,7 +356,7 @@ def get_ai_prediction(machine_id: Optional[str] = Query("MTR-001")):
         raise HTTPException(status_code=500, detail="Failed to generate AI prediction")
 
 
-@app.post("/api/chat")
+@app.post("/api/chat", dependencies=[Depends(rate_limit_guard("copilot_chat", 40, 60))])
 def maintenance_chat(request: ChatRequest):
     """
     AI Maintenance Assistant chatbot.
@@ -557,11 +644,16 @@ def maintenance_chat(request: ChatRequest):
         }
 
 
-@app.post("/api/machines/{machine_id}/simulate-fault")
+@app.post("/api/machines/{machine_id}/simulate-fault", dependencies=[Depends(verify_write_control), Depends(rate_limit_guard("simulate_fault", 30, 60))])
 def set_simulation_fault(machine_id: str, request: FaultSimulationRequest):
     """
     Toggle fault injection simulation for academic demonstration and system testing.
     """
+    if request.mode not in VALID_SIMULATION_MODES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid simulation mode '{request.mode}'. Allowed: {', '.join(sorted(VALID_SIMULATION_MODES))}",
+        )
     machine = manager.get_machine(machine_id)
     machine.simulation_mode = request.mode
     machine.source = "simulated"

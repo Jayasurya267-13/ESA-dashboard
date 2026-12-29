@@ -1,19 +1,15 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import {
-    Cpu,
     Search,
     Layers,
     Activity,
     Thermometer,
     Zap,
-    HeartPulse,
     ArrowUpRight,
     CheckCircle2,
     AlertTriangle,
     AlertOctagon,
-    Gauge,
-    Wrench,
     Clock,
     MapPin
 } from "lucide-react";
@@ -22,6 +18,7 @@ import { API_BASE_URL } from "../config/api";
 export default function MachinesPage() {
     const [machines, setMachines] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [errorMsg, setErrorMsg] = useState("");
     const [activeCategory, setActiveCategory] = useState("all");
     const [searchQuery, setSearchQuery] = useState("");
 
@@ -31,9 +28,13 @@ export default function MachinesPage() {
             if (res.ok) {
                 const data = await res.json();
                 setMachines(data);
+                setErrorMsg("");
+            } else {
+                setErrorMsg(`Failed to load machine fleet (HTTP ${res.status})`);
             }
         } catch (err) {
             console.error("Failed to load machines:", err);
+            setErrorMsg(`Unable to reach backend at ${API_BASE_URL}`);
         } finally {
             setLoading(false);
         }
@@ -145,7 +146,22 @@ export default function MachinesPage() {
                 </div>
             </div>
 
+            {errorMsg && (
+                <div className="backend-status-banner banner-disconnected" role="alert" style={{ marginBottom: "16px" }}>
+                    <span>{errorMsg}</span>
+                </div>
+            )}
+
             {/* MACHINES GRID */}
+            {loading && machines.length === 0 ? (
+                <div className="dashboard-section" style={{ textAlign: "center", padding: "48px", color: "#94A3B8" }}>
+                    Loading machinery fleet telemetry...
+                </div>
+            ) : filteredMachines.length === 0 ? (
+                <div className="dashboard-section" style={{ textAlign: "center", padding: "48px", color: "#94A3B8" }}>
+                    No machines match your current filter or search criteria.
+                </div>
+            ) : (
             <div className="fleet-grid">
                 {filteredMachines.map((m) => {
                     const statusClass = (m.status || "normal").toLowerCase();
@@ -237,6 +253,7 @@ export default function MachinesPage() {
                     );
                 })}
             </div>
+            )}
         </div>
     );
 }

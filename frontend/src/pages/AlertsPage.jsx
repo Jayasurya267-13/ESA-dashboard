@@ -4,21 +4,15 @@ import {
     Bell,
     AlertTriangle,
     AlertOctagon,
-    CheckCircle2,
     Search,
-    Filter,
-    ArrowUpRight,
-    Clock,
-    Layers,
-    Activity,
-    Thermometer,
-    Zap
+    Clock
 } from "lucide-react";
 import { API_BASE_URL } from "../config/api";
 
 export default function AlertsPage() {
     const [alerts, setAlerts] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [errorMsg, setErrorMsg] = useState("");
     const [filterSeverity, setFilterSeverity] = useState("all");
     const [searchQuery, setSearchQuery] = useState("");
 
@@ -28,9 +22,13 @@ export default function AlertsPage() {
             if (res.ok) {
                 const data = await res.json();
                 setAlerts(data);
+                setErrorMsg("");
+            } else {
+                setErrorMsg(`Failed to load alerts (HTTP ${res.status})`);
             }
         } catch (err) {
             console.error("Failed to load alerts:", err);
+            setErrorMsg(`Unable to connect to backend at ${API_BASE_URL}`);
         } finally {
             setLoading(false);
         }
@@ -64,10 +62,17 @@ export default function AlertsPage() {
     const warningCount = alerts.filter((a) => a.severity?.toLowerCase() === "warning").length;
     const activeCount = alerts.filter((a) => a.status?.toLowerCase() === "active").length;
 
-    const handleAcknowledge = (id) => {
-        setAlerts((prev) =>
-            prev.map((a) => (a.id === id ? { ...a, status: "Resolved" } : a))
-        );
+    const handleAcknowledge = async (id) => {
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/alerts/${id}/acknowledge`, { method: "POST" });
+            if (res.ok) {
+                setAlerts((prev) =>
+                    prev.map((a) => (a.id === id ? { ...a, status: "Resolved" } : a))
+                );
+            }
+        } catch (err) {
+            console.error("Failed to acknowledge alert:", err);
+        }
     };
 
     return (
@@ -151,6 +156,12 @@ export default function AlertsPage() {
                 </div>
             </div>
 
+            {errorMsg && (
+                <div className="backend-status-banner banner-disconnected" role="alert" style={{ marginBottom: "16px" }}>
+                    <span>{errorMsg}</span>
+                </div>
+            )}
+
             {/* ALERTS TABLE */}
             <div className="dashboard-section alerts-table-card">
                 <div className="table-responsive">
@@ -169,7 +180,13 @@ export default function AlertsPage() {
                             </tr>
                         </thead>
                         <tbody>
-                            {filteredAlerts.length === 0 ? (
+                            {loading && alerts.length === 0 ? (
+                                <tr>
+                                    <td colSpan="9" style={{ textAlign: "center", padding: "40px", color: "#94A3B8" }}>
+                                        Loading industrial alarms...
+                                    </td>
+                                </tr>
+                            ) : filteredAlerts.length === 0 ? (
                                 <tr>
                                     <td colSpan="9" style={{ textAlign: "center", padding: "40px", color: "#94A3B8" }}>
                                         No alerts matching current filter criteria.

@@ -603,22 +603,32 @@ class MachineManager:
             for m in self.machines.values()
         ]
 
+    def acknowledge_alert(self, alert_id: str) -> Dict[str, Any]:
+        if not hasattr(self, "_acknowledged_alerts"):
+            self._acknowledged_alerts = set()
+        self._acknowledged_alerts.add(alert_id)
+        return {"alert_id": alert_id, "status": "Resolved"}
+
     def get_fleet_alerts(self) -> List[Dict[str, Any]]:
+        if not hasattr(self, "_acknowledged_alerts"):
+            self._acknowledged_alerts = set()
         alerts = []
         now = datetime.now()
         for idx, m in enumerate(self.machines.values()):
             m_status = m.get_full_status()
             if m_status["status"] not in ("Normal", "Hardware Disconnected – Waiting for ESP32 Data"):
+                aid = f"ALT-{1000 + idx}"
+                vib_unit = "m/s²" if m.source == "hardware" else "mm/s"
                 alerts.append({
-                    "id": f"ALT-{1000 + idx}",
+                    "id": aid,
                     "machine_id": m.id,
                     "machine_name": m.name,
                     "severity": m_status["severity"],
                     "sensor": "Vibration" if "Vibration" in m_status["fault"] else "Temperature" if "Temperature" in m_status["fault"] else "Current",
-                    "value": f"{m.current_vib} mm/s" if "Vibration" in m_status["fault"] else f"{m.current_temp} °C",
+                    "value": f"{m.current_vib} {vib_unit}" if "Vibration" in m_status["fault"] else f"{m.current_temp} °C",
                     "message": m_status["fault"],
                     "timestamp": (now - timedelta(minutes=idx * 12)).strftime("%Y-%m-%d %H:%M:%S"),
-                    "status": "Active"
+                    "status": "Resolved" if aid in self._acknowledged_alerts else "Active"
                 })
 
         # Add realistic historical alerts
@@ -735,6 +745,8 @@ class MachineManager:
             "next_due": record.get("next_due", "2026-12-31")
         }
         records.insert(0, new_record)
+        if len(records) > 100:
+            del records[100:]
         return new_record
 
 

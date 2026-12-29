@@ -1,14 +1,11 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import {
     Settings,
-    Cpu,
     Radio,
-    Shield,
     Sliders,
     Bell,
     CheckCircle2,
     RotateCcw,
-    Sparkles,
     Activity,
     Thermometer,
     Zap
@@ -28,8 +25,8 @@ const DEFAULT_MACHINES = [
 
 export default function SettingsPage() {
     const [selectedMachine, setSelectedMachine] = useState("MTR-001");
-    const [simMode, setSimMode] = useState("normal");
     const [simSuccess, setSimSuccess] = useState("");
+    const [simError, setSimError] = useState("");
     const [simLoading, setSimLoading] = useState(false);
 
     // Notification toggles
@@ -40,6 +37,7 @@ export default function SettingsPage() {
     const handleSimulate = async (mode) => {
         setSimLoading(true);
         setSimSuccess("");
+        setSimError("");
         try {
             const res = await fetch(`${API_BASE_URL}/api/machines/${selectedMachine}/simulate-fault`, {
                 method: "POST",
@@ -47,12 +45,15 @@ export default function SettingsPage() {
                 body: JSON.stringify({ mode })
             });
             if (res.ok) {
-                setSimMode(mode);
                 setSimSuccess(`Simulation mode for ${selectedMachine} successfully updated to "${mode}"`);
                 setTimeout(() => setSimSuccess(""), 4000);
+            } else {
+                const errData = await res.json().catch(() => ({}));
+                setSimError(errData.detail || "Unable to update simulation mode.");
             }
         } catch (err) {
             console.error("Simulation mode error:", err);
+            setSimError("Network error communicating with backend.");
         } finally {
             setSimLoading(false);
         }
@@ -167,6 +168,11 @@ export default function SettingsPage() {
                         <div className="sim-alert-banner">
                             <CheckCircle2 size={15} />
                             <span>{simSuccess}</span>
+                        </div>
+                    )}
+                    {simError && (
+                        <div style={{ fontSize: "12px", color: "#EF4444", marginTop: "10px" }}>
+                            {simError}
                         </div>
                     )}
 

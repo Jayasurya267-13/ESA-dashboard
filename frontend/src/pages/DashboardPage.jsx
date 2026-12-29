@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import {
     Thermometer,
     Activity,
@@ -16,9 +16,10 @@ import {
     RotateCw,
     ShieldAlert,
     AlertTriangle,
-    Compass
+    Compass,
+    RefreshCw
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 
 import MetricCard from "../components/MetricCard";
 import SensorChart from "../components/SensorChart";
@@ -39,7 +40,12 @@ const DEFAULT_MACHINES = [
     { id: "CNC-005", name: "CNC Milling Machine 02", type: "High-Speed Gantry Mill", location: "Tooling Workshop D" }
 ];
 
-export default function DashboardPage({ onTelemetrySync }) {
+export default function DashboardPage() {
+    const outletContext = useOutletContext() || {};
+    const { handleTelemetrySync, setActiveSection } = outletContext;
+    const [searchParams] = useSearchParams();
+    const hasResetInitialScroll = useRef(false);
+
     /* =========================================================
        MACHINE MANAGEMENT
     ========================================================= */
@@ -49,17 +55,17 @@ export default function DashboardPage({ onTelemetrySync }) {
     /* =========================================================
        TELEMETRY & SENSOR DATA
     ========================================================= */
-    const [temperature, setTemperature] = useState(32.5);
-    const [vibration, setVibration] = useState(1.2);
-    const [current, setCurrent] = useState(3.4);
-    const [humidity, setHumidity] = useState(58.0);
-    const [rpm, setRpm] = useState(1450.0);
-    const [accelX, setAccelX] = useState(0.02);
-    const [accelY, setAccelY] = useState(0.05);
-    const [accelZ, setAccelZ] = useState(9.81);
-    const [accelMagnitude, setAccelMagnitude] = useState(9.81);
+    const [temperature, setTemperature] = useState(null);
+    const [vibration, setVibration] = useState(null);
+    const [current, setCurrent] = useState(null);
+    const [humidity, setHumidity] = useState(null);
+    const [rpm, setRpm] = useState(null);
+    const [accelX, setAccelX] = useState(null);
+    const [accelY, setAccelY] = useState(null);
+    const [accelZ, setAccelZ] = useState(null);
+    const [accelMagnitude, setAccelMagnitude] = useState(null);
     const [vibrationDigital, setVibrationDigital] = useState(0);
-    const [health, setHealth] = useState(100);
+    const [health, setHealth] = useState(null);
     const [sensorHistory, setSensorHistory] = useState([]);
     const [cncMetrics, setCncMetrics] = useState(null);
 
@@ -69,9 +75,9 @@ export default function DashboardPage({ onTelemetrySync }) {
     const [hardwareStatus, setHardwareStatus] = useState("Waiting for device");
     const [isStale, setIsStale] = useState(false);
     const [secondsSinceTelemetry, setSecondsSinceTelemetry] = useState(null);
-    const [hardwareMessage, setHardwareMessage] = useState("");
     const [dataSource, setDataSource] = useState("simulated");
     const [simulationMode, setSimulationMode] = useState("normal");
+    const [isInitialLoading, setIsInitialLoading] = useState(true);
 
     /* =========================================================
        DIAGNOSTICS & FAULT DATA
@@ -115,6 +121,49 @@ export default function DashboardPage({ onTelemetrySync }) {
     ]);
 
     /* =========================================================
+       SECTION NAVIGATION & TOP SCROLL DISCIPLINE
+    ========================================================= */
+    useEffect(() => {
+        const targetSection = searchParams.get("section");
+        if (targetSection) {
+            if (setActiveSection) setActiveSection(targetSection);
+            requestAnimationFrame(() => {
+                const el = document.getElementById(targetSection);
+                if (el) {
+                    el.scrollIntoView({ behavior: "smooth", block: "start" });
+                }
+            });
+            hasResetInitialScroll.current = true;
+        } else if (!hasResetInitialScroll.current) {
+            window.scrollTo({ top: 0, behavior: "instant" });
+            if (setActiveSection) setActiveSection("dashboard");
+            hasResetInitialScroll.current = true;
+        }
+    }, [searchParams, setActiveSection]);
+
+    // Track visible section in Dashboard for active sidebar highlighting
+    useEffect(() => {
+        const sectionIds = ["dashboard", "sensors", "faults", "predictions", "assistant"];
+        const elements = sectionIds.map((id) => document.getElementById(id)).filter(Boolean);
+        if (!elements.length || typeof IntersectionObserver === "undefined") return;
+
+        const observer = new IntersectionObserver(
+            (entries) => {
+                const visible = entries
+                    .filter((entry) => entry.isIntersecting)
+                    .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
+                if (visible.length > 0 && setActiveSection) {
+                    setActiveSection(visible[0].target.id);
+                }
+            },
+            { rootMargin: "-20% 0px -55% 0px", threshold: [0.1, 0.35] }
+        );
+
+        elements.forEach((el) => observer.observe(el));
+        return () => observer.disconnect();
+    }, [setActiveSection]);
+
+    /* =========================================================
        FETCH TELEMETRY CYCLE (2000ms Interval)
     ========================================================= */
     const fetchTelemetry = useCallback(async () => {
@@ -156,11 +205,10 @@ export default function DashboardPage({ onTelemetrySync }) {
             setHardwareStatus(data.hardware_connection_status || "Waiting for device");
             setIsStale(Boolean(data.is_stale));
             setSecondsSinceTelemetry(data.seconds_since_telemetry);
-            setHardwareMessage(data.hardware_message || "");
             setCncMetrics(data.cnc_metrics || null);
 
-            if (onTelemetrySync) {
-                onTelemetrySync({
+            if (handleTelemetrySync) {
+                handleTelemetrySync({
                     machineId: selectedMachine,
                     machineName: data.name,
                     status: data.status,
@@ -195,32 +243,44 @@ export default function DashboardPage({ onTelemetrySync }) {
         } catch (error) {
             console.error("Telemetry fetch error:", error);
             setConnectionStatus("Disconnected");
-            if (onTelemetrySync) {
-                onTelemetrySync({
+            if (handleTelemetrySync) {
+                handleTelemetrySync({
                     machineId: selectedMachine,
                     connectionStatus: "Disconnected"
                 });
             }
+        } finally {
+            setIsInitialLoading(false);
         }
-    }, [selectedMachine, onTelemetrySync]);
+    }, [selectedMachine, handleTelemetrySync]);
 
-    // Initial machine roster load
+    // Initial machine roster & active alert count load
     useEffect(() => {
-        const fetchMachines = async () => {
+        const fetchFleetMetadata = async () => {
             try {
-                const res = await fetch(`${API_BASE_URL}/api/machines`);
-                if (res.ok) {
-                    const list = await res.json();
+                const [machinesRes, alertsRes] = await Promise.all([
+                    fetch(`${API_BASE_URL}/api/machines`),
+                    fetch(`${API_BASE_URL}/api/alerts`)
+                ]);
+                if (machinesRes.ok) {
+                    const list = await machinesRes.json();
                     if (Array.isArray(list) && list.length > 0) {
                         setMachines(list);
                     }
                 }
-            } catch (err) {
+                if (alertsRes.ok && handleTelemetrySync) {
+                    const alertsList = await alertsRes.json();
+                    if (Array.isArray(alertsList)) {
+                        const activeCount = alertsList.filter((a) => a.status?.toLowerCase() === "active").length;
+                        handleTelemetrySync({ alertCount: activeCount });
+                    }
+                }
+            } catch {
                 // Keep default machine roster if offline
             }
         };
-        fetchMachines();
-    }, []);
+        fetchFleetMetadata();
+    }, [handleTelemetrySync]);
 
     // Active polling interval (2000ms matching ESP32 transmit interval)
     useEffect(() => {
@@ -349,6 +409,28 @@ export default function DashboardPage({ onTelemetrySync }) {
                         </div>
                     </div>
                 </div>
+
+                {/* BACKEND CONNECTION / LOADING BANNERS */}
+                {isInitialLoading ? (
+                    <div className="backend-status-banner banner-connecting" role="status">
+                        <RefreshCw size={18} className="spin-icon" color="#00E5BF" />
+                        <span>Connecting to ESA FastAPI telemetry service...</span>
+                    </div>
+                ) : connectionStatus === "Disconnected" ? (
+                    <div className="backend-status-banner banner-disconnected" role="alert">
+                        <WifiOff size={20} color="#EF4444" style={{ flexShrink: 0 }} />
+                        <div style={{ flex: 1 }}>
+                            <strong>Backend Connection Unavailable</strong>
+                            <span>
+                                Unable to reach {API_BASE_URL}. Dashboard remains usable with cached telemetry from {lastUpdated}.
+                            </span>
+                        </div>
+                        <button type="button" className="retry-conn-btn" onClick={fetchTelemetry}>
+                            <RefreshCw size={14} />
+                            <span>Retry</span>
+                        </button>
+                    </div>
+                ) : null}
 
                 {/* HARDWARE CONNECTION NOTIFICATION BANNER */}
                 {isStale ? (
@@ -493,7 +575,7 @@ export default function DashboardPage({ onTelemetrySync }) {
                             </div>
                             <div className="hero-visual-text">
                                 <span>OVERALL HEALTH</span>
-                                <strong>{health}%</strong>
+                                <strong>{health !== null ? `${health}%` : "--"}</strong>
                             </div>
                         </div>
                     </div>
@@ -682,10 +764,10 @@ export default function DashboardPage({ onTelemetrySync }) {
                                 <Compass size={14} /> TRIAXIAL ACCEL (ADXL345)
                             </div>
                             <div style={{ fontSize: "12.5px", fontWeight: "700", color: "#F8FAFC", marginTop: "4px" }}>
-                                X: {accelX} | Y: {accelY} | Z: {accelZ}
+                                X: {accelX ?? "--"} | Y: {accelY ?? "--"} | Z: {accelZ ?? "--"}
                             </div>
                             <div style={{ fontSize: "10px", color: "#94A3B8", marginTop: "2px" }}>
-                                Vector Mag: <strong style={{ color: "#00E5BF" }}>{accelMagnitude} m/s²</strong>
+                                Vector Mag: <strong style={{ color: "#00E5BF" }}>{accelMagnitude ?? "--"} m/s²</strong>
                             </div>
                         </div>
                     </div>
@@ -753,7 +835,7 @@ export default function DashboardPage({ onTelemetrySync }) {
                             <small>DHT11 Temperature (°C)</small>
                         </div>
                         <strong style={{ color: getTempStatus(temperature) === "Critical" ? "#EF4444" : getTempStatus(temperature) === "Warning" ? "#F59E0B" : "#F8FAFC" }}>
-                            {temperature} °C
+                            {temperature !== null ? `${temperature} °C` : "--"}
                         </strong>
                     </div>
 
@@ -763,17 +845,17 @@ export default function DashboardPage({ onTelemetrySync }) {
                             <small>DHT11 Capacitive Humidity (%)</small>
                         </div>
                         <strong style={{ color: "#38BDF8" }}>
-                            {humidity} %
+                            {humidity !== null ? `${humidity} %` : "--"}
                         </strong>
                     </div>
 
                     <div className="trend-line">
                         <div>
-                            <span>Vibration & Accelerometer</span>
+                            <span>Vibration &amp; Accelerometer</span>
                             <small>ADXL345 Triaxial Deviation (m/s²)</small>
                         </div>
                         <strong style={{ color: getVibStatus(vibration) === "Critical" ? "#EF4444" : getVibStatus(vibration) === "Warning" ? "#F59E0B" : "#8B5CF6" }}>
-                            {vibration} m/s²
+                            {vibration !== null ? `${vibration} m/s²` : "--"}
                         </strong>
                     </div>
 
@@ -783,7 +865,7 @@ export default function DashboardPage({ onTelemetrySync }) {
                             <small>ACS712 20A Hall Effect (A)</small>
                         </div>
                         <strong style={{ color: getCurrStatus(current) === "Critical" ? "#EF4444" : getCurrStatus(current) === "Warning" ? "#F59E0B" : "#00E5BF" }}>
-                            {current} A
+                            {current !== null ? `${current} A` : "--"}
                         </strong>
                     </div>
 
@@ -793,7 +875,7 @@ export default function DashboardPage({ onTelemetrySync }) {
                             <small>A3144 Hall Effect Sensor (RPM)</small>
                         </div>
                         <strong style={{ color: "#F59E0B" }}>
-                            {rpm} RPM
+                            {rpm !== null ? `${rpm} RPM` : "--"}
                         </strong>
                     </div>
                 </div>

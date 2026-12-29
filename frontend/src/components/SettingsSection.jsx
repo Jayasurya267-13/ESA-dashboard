@@ -9,16 +9,18 @@ function SettingsSection({
 }) {
     const [simLoading, setSimLoading] = useState(false);
     const [statusMsg, setStatusMsg] = useState("");
+    const [errorMsg, setErrorMsg] = useState("");
 
     const handleFaultSelect = async (mode) => {
         setSimLoading(true);
         setStatusMsg("");
+        setErrorMsg("");
         try {
             await onFaultSimulate(mode);
             setStatusMsg(`Simulated mode active: ${mode.replace(/_/g, " ")}`);
             setTimeout(() => setStatusMsg(""), 4000);
-        } catch (e) {
-            setStatusMsg("Error updating simulation mode");
+        } catch (err) {
+            setErrorMsg(err.message || "Error updating simulation mode");
         } finally {
             setSimLoading(false);
         }
@@ -123,6 +125,11 @@ function SettingsSection({
                     {statusMsg && (
                         <div style={{ marginTop: "12px", fontSize: "12px", color: "#00E5BF", display: "flex", alignItems: "center", gap: "6px" }}>
                             <Check size={14} /> {statusMsg}
+                        </div>
+                    )}
+                    {errorMsg && (
+                        <div style={{ marginTop: "12px", fontSize: "12px", color: "#EF4444" }}>
+                            {errorMsg}
                         </div>
                     )}
                 </div>

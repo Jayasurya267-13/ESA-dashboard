@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link } from "react-router-dom";
 import {
     ArrowLeft,
     Cpu,
@@ -7,15 +7,11 @@ import {
     Activity,
     Zap,
     HeartPulse,
-    Gauge,
     Layers,
     AlertTriangle,
     AlertOctagon,
     CheckCircle2,
-    Calendar,
-    Clock,
     Wrench,
-    Shield,
     Sparkles,
     Send,
     RotateCcw
@@ -27,7 +23,6 @@ import { API_BASE_URL } from "../config/api";
 
 export default function MachineDetailsPage() {
     const { machineId } = useParams();
-    const navigate = useNavigate();
 
     const [machine, setMachine] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -102,7 +97,7 @@ export default function MachineDetailsPage() {
                 const data = await res.json();
                 setQueryResponse(data.answer);
             }
-        } catch (err) {
+        } catch {
             setQueryResponse("Unable to obtain diagnostic response. Please ensure backend is running.");
         } finally {
             setQueryLoading(false);

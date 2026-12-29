@@ -8,8 +8,6 @@ import {
     CheckCircle2,
     Clock,
     Search,
-    Layers,
-    Cpu,
     X,
     FileText
 } from "lucide-react";
@@ -197,7 +195,13 @@ export default function MaintenancePage() {
                             </tr>
                         </thead>
                         <tbody>
-                            {filteredRecords.length === 0 ? (
+                            {loading && records.length === 0 ? (
+                                <tr>
+                                    <td colSpan="8" style={{ textAlign: "center", padding: "40px", color: "#94A3B8" }}>
+                                        Loading maintenance records...
+                                    </td>
+                                </tr>
+                            ) : filteredRecords.length === 0 ? (
                                 <tr>
                                     <td colSpan="8" style={{ textAlign: "center", padding: "40px", color: "#94A3B8" }}>
                                         No maintenance work orders found matching search criteria.
